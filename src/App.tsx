@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Home,
   Utensils,
@@ -8,15 +8,13 @@ import {
   Settings,
   Download,
   Upload,
-  Flame,
-  ArrowUpRight,
   CheckCircle2,
   Circle,
-  Cake,
+  Flame,
+  PiggyBank,
   ShoppingCart,
-  ChevronRight,
+  Cake,
   X,
-  Sparkles,
 } from 'lucide-react';
 import {
   AppBackupPayload,
@@ -29,6 +27,7 @@ import {
   FoodEntry,
   FoodProduct,
   NoteItem,
+  SavingsGoal,
   ShoppingItem,
   TabId,
   TaskItem,
@@ -49,45 +48,26 @@ import { FinanceView } from './FinanceView';
 import { PlansView } from './PlansView';
 import { FamilyView } from './FamilyView';
 
-function formatMoneyShort(amount: number, currency: string): string {
-  const symMap: Record<string, string> = {
-    RUB: '₽',
-    USD: '$',
-    EUR: '€',
-    KZT: '₸',
-    BYN: 'Br',
-    AED: 'AED',
-  };
-  const sym = symMap[currency] || currency;
-  const formatted = new Intl.NumberFormat('ru-RU', {
-    maximumFractionDigits: 0,
-  }).format(amount);
-  return `${formatted} ${sym}`;
-}
-
-function getDaysUntilBirthday(birthDateISO: string, todayISO: string): number {
-  const [, bm, bd] = birthDateISO.split('-').map(Number);
-  const [ty, tm, td] = todayISO.split('-').map(Number);
-  const todayDate = new Date(ty, tm - 1, td);
-  let nextBday = new Date(ty, bm - 1, bd);
-  if (nextBday.getTime() < todayDate.getTime()) {
-    nextBday = new Date(ty + 1, bm - 1, bd);
-  }
-  return Math.round((nextBday.getTime() - todayDate.getTime()) / 86400000);
-}
+const NAV_TABS: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
+  { id: 'home', label: 'Главная', icon: <Home size={20} /> },
+  { id: 'nutrition', label: 'Питание', icon: <Utensils size={20} /> },
+  { id: 'finance', label: 'Финансы', icon: <Wallet size={20} /> },
+  { id: 'plans', label: 'Планы', icon: <CalendarCheck size={20} /> },
+  { id: 'family', label: 'Семья', icon: <Users size={20} /> },
+];
 
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [isReady, setIsReady] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(getTodayISO());
 
-  // Состояние всех разделов из IndexedDB
   const [profile, setProfile] = useState<UserProfile>(DEFAULT_PROFILE);
   const [customProducts, setCustomProducts] = useState<FoodProduct[]>([]);
   const [foodEntries, setFoodEntries] = useState<FoodEntry[]>([]);
   const [categories, setCategories] = useState<FinanceCategory[]>([]);
   const [rates, setRates] = useState<CurrencyRate[]>([]);
   const [transactions, setTransactions] = useState<FinanceTransaction[]>([]);
+  const [savingsGoals, setSavingsGoals] = useState<SavingsGoal[]>([]);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([]);
@@ -95,28 +75,28 @@ export function App() {
   const [familyMemories, setFamilyMemories] = useState<FamilyMemory[]>([]);
   const [shoppingList, setShoppingList] = useState<ShoppingItem[]>([]);
 
-  // Модалка настроек и резервного копирования
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [profileNameInput, setProfileNameInput] = useState('');
-  const [primaryCurrInput, setPrimaryCurrInput] = useState('RUB');
+  const [profileName, setProfileName] = useState(DEFAULT_PROFILE.name);
+  const [primaryCurrency, setPrimaryCurrency] = useState(DEFAULT_PROFILE.primaryCurrency);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const loadAllData = async () => {
+  const loadAllData = useCallback(async () => {
     await initDatabaseWithDefaults();
     const [
       profiles,
       prods,
       fEntries,
       cats,
-      currRates,
+      rList,
       txs,
-      taskItems,
-      noteItems,
-      members,
-      events,
-      memories,
-      shopItems,
+      sGoals,
+      tList,
+      nList,
+      fMembers,
+      fEvents,
+      fMemories,
+      sList,
     ] = await Promise.all([
       getAllFromStore<UserProfile>('meta'),
       getAllFromStore<FoodProduct>('products'),
@@ -124,6 +104,7 @@ export function App() {
       getAllFromStore<FinanceCategory>('categories'),
       getAllFromStore<CurrencyRate>('rates'),
       getAllFromStore<FinanceTransaction>('transactions'),
+      getAllFromStore<SavingsGoal>('savingsGoals'),
       getAllFromStore<TaskItem>('tasks'),
       getAllFromStore<NoteItem>('notes'),
       getAllFromStore<FamilyMember>('familyMembers'),
@@ -132,221 +113,115 @@ export function App() {
       getAllFromStore<ShoppingItem>('shoppingList'),
     ]);
 
-    setProfile(profiles[0] || DEFAULT_PROFILE);
+    const currentProf = profiles[0] || DEFAULT_PROFILE;
+    setProfile(currentProf);
+    setProfileName(currentProf.name);
+    setPrimaryCurrency(currentProf.primaryCurrency);
     setCustomProducts(prods);
     setFoodEntries(fEntries);
     setCategories(cats);
-    setRates(currRates);
+    setRates(rList);
     setTransactions(txs);
-    setTasks(taskItems);
-    setNotes(noteItems);
-    setFamilyMembers(members);
-    setFamilyEvents(events);
-    setFamilyMemories(memories);
-    setShoppingList(shopItems);
+    setSavingsGoals(sGoals);
+    setTasks(tList);
+    setNotes(nList);
+    setFamilyMembers(fMembers);
+    setFamilyEvents(fEvents);
+    setFamilyMemories(fMemories);
+    setShoppingList(sList);
     setIsReady(true);
-  };
+  }, []);
 
   useEffect(() => {
     loadAllData();
-  }, []);
+  }, [loadAllData]);
 
-  const today = getTodayISO();
+  // Сводки для Главного экрана (Dashboard)
+  const todayISO = getTodayISO();
 
-  // Сводка для главного экрана Dashboard
-  const dashboardData = useMemo(() => {
-    const todayFood = foodEntries.filter((e) => e.date === today);
-    const eatenCalories = todayFood.reduce((sum, e) => sum + e.calories, 0);
-    const caloriePct = Math.min(
-      100,
-      Math.round((eatenCalories / Math.max(1, profile.calorieGoal)) * 100)
+  const todayNutrition = useMemo(() => {
+    const todayFood = foodEntries.filter((e) => e.date === todayISO);
+    const calories = todayFood.reduce((sum, e) => sum + e.calories, 0);
+    const protein = Math.round(todayFood.reduce((sum, e) => sum + e.protein, 0) * 10) / 10;
+    return { calories, protein };
+  }, [foodEntries, todayISO]);
+
+  const todayExpenses = useMemo(() => {
+    const todayTx = transactions.filter((t) => t.date === todayISO && t.type === 'expense');
+    const sum = todayTx.reduce(
+      (acc, t) => acc + t.amount * (t.currency === profile.primaryCurrency ? 1 : t.rateToPrimary),
+      0
     );
+    return Math.round(sum);
+  }, [transactions, todayISO, profile.primaryCurrency]);
 
-    const primaryCurr = profile.primaryCurrency || 'RUB';
-    const todayExpenses = transactions
-      .filter((t) => t.date === today && t.type === 'expense')
-      .reduce((sum, t) => {
-        const rate = t.currency === primaryCurr ? 1 : t.rateToPrimary || 1;
-        return sum + t.amount * rate;
-      }, 0);
-
-    const totalCapital = transactions.reduce((sum, t) => {
-      const sign = t.type === 'income' ? 1 : -1;
-      const rate = t.currency === primaryCurr ? 1 : t.rateToPrimary || 1;
-      return sum + sign * t.amount * rate;
+  const totalSavingsPrimary = useMemo(() => {
+    const sum = savingsGoals.reduce((acc, g) => {
+      const rate =
+        g.currency === profile.primaryCurrency
+          ? 1
+          : rates.find((r) => r.code === g.currency)?.rateToPrimary || 1;
+      return acc + g.currentAmount * rate;
     }, 0);
+    return Math.round(sum);
+  }, [savingsGoals, profile.primaryCurrency, rates]);
 
-    const openTasks = tasks
+  const upcomingTasks = useMemo(() => {
+    return tasks
       .filter((t) => !t.completed)
-      .sort((a, b) => (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31'));
+      .sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'))
+      .slice(0, 4);
+  }, [tasks]);
 
-    const completedTodayCount = tasks.filter(
-      (t) => t.completed && t.completedAt && t.completedAt.startsWith(today)
-    ).length;
+  const upcomingBirthdays = useMemo(() => {
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return familyMembers
+      .filter((m) => m.birthDate)
+      .map((m) => {
+        const [, mm, dd] = (m.birthDate || '').split('-').map(Number);
+        let nextBday = new Date(now.getFullYear(), mm - 1, dd);
+        if (nextBday < todayStart) {
+          nextBday = new Date(now.getFullYear() + 1, mm - 1, dd);
+        }
+        const daysLeft = Math.round((nextBday.getTime() - todayStart.getTime()) / 86400000);
+        return { ...m, daysLeft };
+      })
+      .filter((m) => m.daysLeft <= 30)
+      .sort((a, b) => a.daysLeft - b.daysLeft);
+  }, [familyMembers]);
 
-    const upcomingFamily: Array<{ id: string; title: string; subtitle: string; isBday?: boolean }> = [];
+  const unboughtItemsCount = useMemo(
+    () => shoppingList.filter((i) => !i.bought).length,
+    [shoppingList]
+  );
 
-    for (const m of familyMembers) {
-      if (!m.birthDate) continue;
-      const days = getDaysUntilBirthday(m.birthDate, today);
-      if (days <= 30) {
-        upcomingFamily.push({
-          id: `b_${m.id}`,
-          title: `День рождения: ${m.name}`,
-          subtitle: days === 0 ? 'Сегодня!' : `Через ${days} дн.`,
-          isBday: true,
-        });
-      }
-    }
-
-    for (const ev of familyEvents) {
-      if (ev.date >= today) {
-        upcomingFamily.push({
-          id: ev.id,
-          title: ev.title,
-          subtitle: ev.date === today ? `Сегодня${ev.time ? ` в ${ev.time}` : ''}` : ev.date,
-        });
-      }
-    }
-
-    const unboughtCount = shoppingList.filter((i) => !i.bought).length;
-
-    return {
-      eatenCalories,
-      caloriePct,
-      todayExpenses: Math.round(todayExpenses),
-      totalCapital: Math.round(totalCapital),
-      openTasks,
-      completedTodayCount,
-      upcomingFamily: upcomingFamily.slice(0, 3),
-      unboughtCount,
+  // Обработчики профиля и бэкапа
+  const handleSaveProfileSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const updated: UserProfile = {
+      ...profile,
+      name: profileName.trim() || 'Мой профиль',
+      primaryCurrency: primaryCurrency.toUpperCase(),
     };
-  }, [foodEntries, profile, transactions, tasks, familyMembers, familyEvents, shoppingList, today]);
-
-  // Обработчики сохранения
-  const handleAddFoodEntry = async (entry: FoodEntry) => {
-    await putToStore('foodEntries', entry);
-    setFoodEntries((prev) => [...prev, entry]);
-  };
-
-  const handleDeleteFoodEntry = async (id: string) => {
-    await deleteFromStore('foodEntries', id);
-    setFoodEntries((prev) => prev.filter((e) => e.id !== id));
-  };
-
-  const handleSaveCustomProduct = async (product: FoodProduct) => {
-    await putToStore('products', product);
-    setCustomProducts((prev) => [product, ...prev.filter((p) => p.id !== product.id)]);
-  };
-
-  const handleUpdateGoals = async (goals: {
-    calorieGoal: number;
-    proteinGoal: number;
-    fatGoal: number;
-    carbsGoal: number;
-  }) => {
-    const updated: UserProfile = { ...profile, ...goals };
     await putToStore('meta', updated);
     setProfile(updated);
+    setSettingsOpen(false);
   };
 
-  const handleAddTransaction = async (tx: FinanceTransaction) => {
-    await putToStore('transactions', tx);
-    setTransactions((prev) => [...prev, tx]);
-  };
-
-  const handleDeleteTransaction = async (id: string) => {
-    await deleteFromStore('transactions', id);
-    setTransactions((prev) => prev.filter((t) => t.id !== id));
-  };
-
-  const handleAddCategory = async (cat: FinanceCategory) => {
-    await putToStore('categories', cat);
-    setCategories((prev) => [...prev, cat]);
-  };
-
-  const handleSaveRate = async (rate: CurrencyRate) => {
-    await putToStore('rates', rate);
-    setRates((prev) => [...prev.filter((r) => r.code !== rate.code), rate]);
-  };
-
-  const handleSaveTask = async (task: TaskItem) => {
-    await putToStore('tasks', task);
-    setTasks((prev) => [...prev.filter((t) => t.id !== task.id), task]);
-  };
-
-  const handleDeleteTask = async (id: string) => {
-    await deleteFromStore('tasks', id);
-    setTasks((prev) => prev.filter((t) => t.id !== id));
-  };
-
-  const handleSaveNote = async (note: NoteItem) => {
-    await putToStore('notes', note);
-    setNotes((prev) => [...prev.filter((n) => n.id !== note.id), note]);
-  };
-
-  const handleDeleteNote = async (id: string) => {
-    await deleteFromStore('notes', id);
-    setNotes((prev) => prev.filter((n) => n.id !== id));
-  };
-
-  const handleSaveMember = async (member: FamilyMember) => {
-    await putToStore('familyMembers', member);
-    setFamilyMembers((prev) => [...prev.filter((m) => m.id !== member.id), member]);
-  };
-
-  const handleDeleteMember = async (id: string) => {
-    await deleteFromStore('familyMembers', id);
-    setFamilyMembers((prev) => prev.filter((m) => m.id !== id));
-  };
-
-  const handleSaveEvent = async (event: FamilyEvent) => {
-    await putToStore('familyEvents', event);
-    setFamilyEvents((prev) => [...prev.filter((e) => e.id !== event.id), event]);
-  };
-
-  const handleDeleteEvent = async (id: string) => {
-    await deleteFromStore('familyEvents', id);
-    setFamilyEvents((prev) => prev.filter((e) => e.id !== id));
-  };
-
-  const handleSaveMemory = async (memory: FamilyMemory) => {
-    await putToStore('familyMemories', memory);
-    setFamilyMemories((prev) => [...prev.filter((m) => m.id !== memory.id), memory]);
-  };
-
-  const handleDeleteMemory = async (id: string) => {
-    await deleteFromStore('familyMemories', id);
-    setFamilyMemories((prev) => prev.filter((m) => m.id !== id));
-  };
-
-  const handleSaveShoppingItem = async (item: ShoppingItem) => {
-    await putToStore('shoppingList', item);
-    setShoppingList((prev) => [...prev.filter((s) => s.id !== item.id), item]);
-  };
-
-  const handleDeleteShoppingItem = async (id: string) => {
-    await deleteFromStore('shoppingList', id);
-    setShoppingList((prev) => prev.filter((s) => s.id !== id));
-  };
-
-  // Резервное копирование в файл для iPhone
   const handleExportBackup = async () => {
     try {
       const payload = await exportFullBackup();
-      const json = JSON.stringify(payload, null, 2);
-      const blob = new Blob([json], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = `my-life-backup-${getTodayISO()}.json`;
-      document.body.appendChild(a);
       a.click();
-      document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      setBackupStatus('Резервная копия сохранена в загрузки / «Файлы».');
+      setBackupStatus('Резервная копия успешно сохранена в файл.');
     } catch {
-      setBackupStatus('Не удалось создать резервную копию.');
+      setBackupStatus('Ошибка при создании резервной копии.');
     }
   };
 
@@ -360,230 +235,191 @@ export function App() {
       await loadAllData();
       setBackupStatus('Данные успешно восстановлены из файла!');
     } catch {
-      setBackupStatus('Ошибка: выберите корректный файл резервной копии MY LIFE (.json).');
-    } finally {
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      setBackupStatus('Не удалось прочитать файл резервной копии.');
     }
+    e.target.value = '';
   };
-
-  const handleSaveProfileSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const updated: UserProfile = {
-      ...profile,
-      name: profileNameInput.trim() || 'Мой профиль',
-      primaryCurrency: primaryCurrInput || 'RUB',
-    };
-    await putToStore('meta', updated);
-    setProfile(updated);
-    setSettingsOpen(false);
-  };
-
-  const readableToday = useMemo(() => {
-    return new Date().toLocaleDateString('ru-RU', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-    });
-  }, []);
 
   if (!isReady) {
     return (
       <div className="splash-screen">
         <div className="splash-logo">MY LIFE</div>
-        <p>Загрузка пространства...</p>
+        <p>Загрузка личного пространства...</p>
       </div>
     );
   }
 
-  const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
-    { id: 'home', label: 'Главная', icon: <Home size={20} /> },
-    { id: 'nutrition', label: 'Питание', icon: <Utensils size={20} /> },
-    { id: 'finance', label: 'Финансы', icon: <Wallet size={20} /> },
-    { id: 'plans', label: 'Планы', icon: <CalendarCheck size={20} /> },
-    { id: 'family', label: 'Семья', icon: <Users size={20} /> },
-  ];
+  const formattedHeaderDate = new Date().toLocaleDateString('ru-RU', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  });
 
   return (
     <div className="app-shell">
-      {/* Верхняя шапка */}
       <header className="top-bar">
         <div>
-          <div className="brand-row">
-            <span className="brand-dot" />
-            <span className="brand-name">MY LIFE</span>
-          </div>
-          <p className="top-date">{readableToday}</p>
+          <span className="top-date">{formattedHeaderDate}</span>
+          <h1 className="app-brand-title">
+            {activeTab === 'home'
+              ? `Привет, ${profile.name}`
+              : NAV_TABS.find((t) => t.id === activeTab)?.label}
+          </h1>
         </div>
         <button
           type="button"
           className="icon-btn"
           onClick={() => {
-            setProfileNameInput(profile.name);
-            setPrimaryCurrInput(profile.primaryCurrency);
             setBackupStatus(null);
             setSettingsOpen(true);
           }}
-          aria-label="Настройки и резервная копия"
+          aria-label="Настройки"
         >
           <Settings size={20} />
         </button>
       </header>
 
-      {/* Основной контент */}
       <main className="main-content">
         {activeTab === 'home' && (
           <div className="section-stack">
-            <div className="greeting-block">
-              <h1>Привет, {profile.name}</h1>
-              <p>Единая сводка твоего дня</p>
-            </div>
-
-            {/* Виджеты Питания и Финансов в 2 колонки */}
-            <div className="bento-2-grid">
+            {/* Сводные виджеты дня */}
+            <div className="dashboard-grid">
               <button
                 type="button"
-                className="bento-card"
+                className="dash-tile dash-tile-accent"
                 onClick={() => setActiveTab('nutrition')}
               >
-                <div className="bento-top">
-                  <span className="bento-icon-wrap green">
-                    <Flame size={17} />
-                  </span>
-                  <ChevronRight size={16} className="text-muted" />
+                <div className="dash-tile-top">
+                  <Flame size={18} />
+                  <span>Питание сегодня</span>
                 </div>
-                <div className="bento-label">Питание сегодня</div>
-                <div className="bento-value">
-                  {dashboardData.eatenCalories}{' '}
-                  <small>/ {profile.calorieGoal} ккал</small>
-                </div>
-                <div className="progress-track-sm" style={{ marginTop: 8 }}>
-                  <div
-                    className="progress-fill-accent"
-                    style={{ width: `${dashboardData.caloriePct}%` }}
-                  />
-                </div>
+                <strong className="dash-tile-val">
+                  {todayNutrition.calories} / {profile.calorieGoal} ккал
+                </strong>
+                <small>Белки: {todayNutrition.protein} г</small>
               </button>
 
               <button
                 type="button"
-                className="bento-card"
+                className="dash-tile"
                 onClick={() => setActiveTab('finance')}
               >
-                <div className="bento-top">
-                  <span className="bento-icon-wrap blue">
-                    <ArrowUpRight size={17} />
-                  </span>
-                  <ChevronRight size={16} className="text-muted" />
+                <div className="dash-tile-top">
+                  <Wallet size={18} className="text-accent" />
+                  <span>Расходы за день</span>
                 </div>
-                <div className="bento-label">Расходы за день</div>
-                <div className="bento-value">
-                  {formatMoneyShort(dashboardData.todayExpenses, profile.primaryCurrency)}
-                </div>
-                <div className="bento-sub">
-                  Баланс: {formatMoneyShort(dashboardData.totalCapital, profile.primaryCurrency)}
-                </div>
+                <strong className="dash-tile-val">
+                  {todayExpenses.toLocaleString('ru-RU')} {profile.primaryCurrency}
+                </strong>
+                <small>Накопления: {totalSavingsPrimary.toLocaleString('ru-RU')} {profile.primaryCurrency}</small>
               </button>
             </div>
+
+            {/* Копилки на главном экране */}
+            {savingsGoals.length > 0 && (
+              <div className="surface-card">
+                <div className="card-header-row">
+                  <div className="modal-title-row">
+                    <PiggyBank size={18} className="text-accent" />
+                    <h3 className="card-title">Мои накопления</h3>
+                  </div>
+                  <button type="button" className="ghost-btn-sm" onClick={() => setActiveTab('finance')}>
+                    Все копилки
+                  </button>
+                </div>
+                <div className="entry-list">
+                  {savingsGoals.slice(0, 3).map((g) => {
+                    const pct = Math.min(100, Math.round((g.currentAmount / Math.max(1, g.targetAmount)) * 100));
+                    return (
+                      <div key={g.id} className="cat-bar-item">
+                        <div className="cat-bar-head">
+                          <span>{g.title}</span>
+                          <strong>
+                            {g.currentAmount.toLocaleString('ru-RU')} / {g.targetAmount.toLocaleString('ru-RU')} {g.currency} ({pct}%)
+                          </strong>
+                        </div>
+                        <div className="progress-track-sm">
+                          <div
+                            className="progress-fill-dynamic"
+                            style={{ width: `${pct}%`, backgroundColor: g.color }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Ближайшие задачи */}
             <div className="surface-card">
-              <div className="card-row-header">
-                <div>
-                  <h3 className="card-title">Ближайшие задачи</h3>
-                  <p className="card-sub">
-                    Активных: {dashboardData.openTasks.length} · Выполнено сегодня:{' '}
-                    {dashboardData.completedTodayCount}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="ghost-btn-sm"
-                  onClick={() => setActiveTab('plans')}
-                >
+              <div className="card-header-row">
+                <h3 className="card-title">Ближайшие задачи</h3>
+                <button type="button" className="ghost-btn-sm" onClick={() => setActiveTab('plans')}>
                   Все планы
                 </button>
               </div>
 
-              {dashboardData.openTasks.length === 0 ? (
-                <p className="empty-hint">На сегодня открытых задач нет.</p>
+              {upcomingTasks.length === 0 ? (
+                <p className="empty-hint">Активных задач нет. Отличное время запланировать цели!</p>
               ) : (
                 <div className="entry-list">
-                  {dashboardData.openTasks.slice(0, 4).map((task) => (
-                    <div key={task.id} className="entry-row">
+                  {upcomingTasks.map((task) => (
+                    <div key={task.id} className="task-row">
                       <button
                         type="button"
-                        className="check-row-btn"
-                        onClick={() =>
-                          handleSaveTask({
+                        className="check-btn"
+                        onClick={async () => {
+                          const updated: TaskItem = {
                             ...task,
                             completed: true,
                             completedAt: new Date().toISOString(),
-                          })
-                        }
+                          };
+                          await putToStore('tasks', updated);
+                          setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
+                        }}
                       >
-                        <Circle size={19} className="text-accent" />
-                        <div className="entry-info">
-                          <div className="entry-title">{task.title}</div>
-                          {task.dueDate && (
-                            <div className="entry-meta">
-                              {task.dueDate === today ? 'Сегодня' : task.dueDate}
-                              {task.dueTime ? ` в ${task.dueTime}` : ''}
-                            </div>
-                          )}
-                        </div>
+                        <Circle size={20} />
                       </button>
+                      <div className="task-body">
+                        <span className="task-title">{task.title}</span>
+                        {task.dueDate && <span className="entry-meta">Срок: {task.dueDate}</span>}
+                      </div>
                     </div>
                   ))}
                 </div>
               )}
             </div>
 
-            {/* Семья и список покупок */}
+            {/* Семейные напоминания и покупки */}
             <div className="surface-card">
-              <div className="card-row-header">
-                <div>
-                  <h3 className="card-title">Семья и покупки</h3>
-                  <p className="card-sub">События, даты и общий список</p>
-                </div>
-                <button
-                  type="button"
-                  className="ghost-btn-sm"
-                  onClick={() => setActiveTab('family')}
-                >
+              <div className="card-header-row">
+                <h3 className="card-title">Семья и покупки</h3>
+                <button type="button" className="ghost-btn-sm" onClick={() => setActiveTab('family')}>
                   Открыть
                 </button>
               </div>
 
               <div className="entry-list">
-                <button
-                  type="button"
-                  className="dashboard-link-row"
-                  onClick={() => setActiveTab('family')}
-                >
-                  <div className="tx-left">
-                    <ShoppingCart size={18} className="text-accent" />
+                <div className="entry-row" onClick={() => setActiveTab('family')} style={{ cursor: 'pointer' }}>
+                  <div className="modal-title-row">
+                    <ShoppingCart size={17} className="text-accent" />
                     <span>Список покупок</span>
                   </div>
-                  <span className="badge-neutral">
-                    {dashboardData.unboughtCount === 0
-                      ? 'Всё куплено'
-                      : `Нужно купить: ${dashboardData.unboughtCount}`}
-                  </span>
-                </button>
+                  <strong>
+                    {unboughtItemsCount > 0 ? `${unboughtItemsCount} позиций` : 'Всё куплено'}
+                  </strong>
+                </div>
 
-                {dashboardData.upcomingFamily.map((item) => (
-                  <div key={item.id} className="entry-row">
-                    <div className="tx-left">
-                      {item.isBday ? (
-                        <Cake size={18} className="text-accent" />
-                      ) : (
-                        <Sparkles size={18} className="text-accent" />
-                      )}
-                      <div className="entry-info">
-                        <div className="entry-title">{item.title}</div>
-                        <div className="entry-meta">{item.subtitle}</div>
-                      </div>
+                {upcomingBirthdays.map((b) => (
+                  <div key={b.id} className="entry-row">
+                    <div className="modal-title-row">
+                      <Cake size={17} className="text-accent" />
+                      <span>День рождения: {b.name}</span>
                     </div>
+                    <span className="badge-neutral">
+                      {b.daysLeft === 0 ? 'Сегодня!' : `через ${b.daysLeft} дн.`}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -598,10 +434,23 @@ export function App() {
             onChangeDate={setSelectedDate}
             entries={foodEntries}
             customProducts={customProducts}
-            onAddEntry={handleAddFoodEntry}
-            onDeleteEntry={handleDeleteFoodEntry}
-            onSaveCustomProduct={handleSaveCustomProduct}
-            onUpdateGoals={handleUpdateGoals}
+            onAddEntry={async (entry) => {
+              await putToStore('foodEntries', entry);
+              setFoodEntries((prev) => [...prev, entry]);
+            }}
+            onDeleteEntry={async (id) => {
+              await deleteFromStore('foodEntries', id);
+              setFoodEntries((prev) => prev.filter((e) => e.id !== id));
+            }}
+            onSaveCustomProduct={async (product) => {
+              await putToStore('products', product);
+              setCustomProducts((prev) => [product, ...prev]);
+            }}
+            onUpdateGoals={async (goals) => {
+              const updated = { ...profile, ...goals };
+              await putToStore('meta', updated);
+              setProfile(updated);
+            }}
           />
         )}
 
@@ -611,10 +460,37 @@ export function App() {
             categories={categories}
             rates={rates}
             transactions={transactions}
-            onAddTransaction={handleAddTransaction}
-            onDeleteTransaction={handleDeleteTransaction}
-            onAddCategory={handleAddCategory}
-            onSaveRate={handleSaveRate}
+            savingsGoals={savingsGoals}
+            onAddTransaction={async (tx) => {
+              await putToStore('transactions', tx);
+              setTransactions((prev) => [tx, ...prev]);
+            }}
+            onDeleteTransaction={async (id) => {
+              await deleteFromStore('transactions', id);
+              setTransactions((prev) => prev.filter((t) => t.id !== id));
+            }}
+            onAddCategory={async (cat) => {
+              await putToStore('categories', cat);
+              setCategories((prev) => [...prev, cat]);
+            }}
+            onUpdateRate={async (rate) => {
+              await putToStore('rates', rate);
+              setRates((prev) => {
+                const others = prev.filter((r) => r.code !== rate.code);
+                return [...others, rate];
+              });
+            }}
+            onSaveSavingsGoal={async (goal) => {
+              await putToStore('savingsGoals', goal);
+              setSavingsGoals((prev) => {
+                const exists = prev.some((g) => g.id === goal.id);
+                return exists ? prev.map((g) => (g.id === goal.id ? goal : g)) : [goal, ...prev];
+              });
+            }}
+            onDeleteSavingsGoal={async (id) => {
+              await deleteFromStore('savingsGoals', id);
+              setSavingsGoals((prev) => prev.filter((g) => g.id !== id));
+            }}
           />
         )}
 
@@ -622,10 +498,28 @@ export function App() {
           <PlansView
             tasks={tasks}
             notes={notes}
-            onSaveTask={handleSaveTask}
-            onDeleteTask={handleDeleteTask}
-            onSaveNote={handleSaveNote}
-            onDeleteNote={handleDeleteNote}
+            onSaveTask={async (task) => {
+              await putToStore('tasks', task);
+              setTasks((prev) => {
+                const exists = prev.some((t) => t.id === task.id);
+                return exists ? prev.map((t) => (t.id === task.id ? task : t)) : [task, ...prev];
+              });
+            }}
+            onDeleteTask={async (id) => {
+              await deleteFromStore('tasks', id);
+              setTasks((prev) => prev.filter((t) => t.id !== id));
+            }}
+            onSaveNote={async (note) => {
+              await putToStore('notes', note);
+              setNotes((prev) => {
+                const exists = prev.some((n) => n.id === note.id);
+                return exists ? prev.map((n) => (n.id === note.id ? note : n)) : [note, ...prev];
+              });
+            }}
+            onDeleteNote={async (id) => {
+              await deleteFromStore('notes', id);
+              setNotes((prev) => prev.filter((n) => n.id !== id));
+            }}
           />
         )}
 
@@ -635,74 +529,91 @@ export function App() {
             events={familyEvents}
             memories={familyMemories}
             shoppingList={shoppingList}
-            onSaveMember={handleSaveMember}
-            onDeleteMember={handleDeleteMember}
-            onSaveEvent={handleSaveEvent}
-            onDeleteEvent={handleDeleteEvent}
-            onSaveMemory={handleSaveMemory}
-            onDeleteMemory={handleDeleteMemory}
-            onSaveShoppingItem={handleSaveShoppingItem}
-            onDeleteShoppingItem={handleDeleteShoppingItem}
+            onSaveMember={async (member) => {
+              await putToStore('familyMembers', member);
+              setFamilyMembers((prev) => [...prev, member]);
+            }}
+            onDeleteMember={async (id) => {
+              await deleteFromStore('familyMembers', id);
+              setFamilyMembers((prev) => prev.filter((m) => m.id !== id));
+            }}
+            onSaveEvent={async (ev) => {
+              await putToStore('familyEvents', ev);
+              setFamilyEvents((prev) => [...prev, ev]);
+            }}
+            onDeleteEvent={async (id) => {
+              await deleteFromStore('familyEvents', id);
+              setFamilyEvents((prev) => prev.filter((e) => e.id !== id));
+            }}
+            onSaveMemory={async (mem) => {
+              await putToStore('familyMemories', mem);
+              setFamilyMemories((prev) => [mem, ...prev]);
+            }}
+            onDeleteMemory={async (id) => {
+              await deleteFromStore('familyMemories', id);
+              setFamilyMemories((prev) => prev.filter((m) => m.id !== id));
+            }}
+            onSaveShoppingItem={async (item) => {
+              await putToStore('shoppingList', item);
+              setShoppingList((prev) => {
+                const exists = prev.some((i) => i.id === item.id);
+                return exists ? prev.map((i) => (i.id === item.id ? item : i)) : [item, ...prev];
+              });
+            }}
+            onDeleteShoppingItem={async (id) => {
+              await deleteFromStore('shoppingList', id);
+              setShoppingList((prev) => prev.filter((i) => i.id !== id));
+            }}
           />
         )}
       </main>
 
-      {/* Нижняя навигация для одной руки */}
       <nav className="bottom-nav">
-        {NAV_ITEMS.map((item) => (
+        {NAV_TABS.map((tab) => (
           <button
-            key={item.id}
+            key={tab.id}
             type="button"
-            className={`nav-item ${activeTab === item.id ? 'active' : ''}`}
-            onClick={() => setActiveTab(item.id)}
+            className={`nav-item ${activeTab === tab.id ? 'active' : ''}`}
+            onClick={() => setActiveTab(tab.id)}
           >
-            {item.icon}
-            <span>{item.label}</span>
+            {tab.icon}
+            <span>{tab.label}</span>
           </button>
         ))}
       </nav>
 
-      {/* Модалка настроек профиля и резервного копирования */}
+      {/* Настройки и резервное копирование */}
       {settingsOpen && (
         <div className="modal-backdrop">
           <div className="modal-sheet">
             <div className="modal-header">
-              <h3>Настройки и данные</h3>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setSettingsOpen(false)}
-              >
+              <h3>Настройки и резервная копия</h3>
+              <button type="button" className="icon-btn" onClick={() => setSettingsOpen(false)}>
                 <X size={20} />
               </button>
             </div>
 
             <form onSubmit={handleSaveProfileSettings} className="portion-editor">
-              <div>
-                <label className="field-label">Ваше имя</label>
-                <input
-                  type="text"
-                  value={profileNameInput}
-                  onChange={(e) => setProfileNameInput(e.target.value)}
-                  className="text-input"
-                />
-              </div>
+              <label className="field-label">Ваше имя</label>
+              <input
+                type="text"
+                value={profileName}
+                onChange={(e) => setProfileName(e.target.value)}
+                className="text-input"
+              />
 
-              <div>
-                <label className="field-label">Основная валюта сводки</label>
-                <select
-                  value={primaryCurrInput}
-                  onChange={(e) => setPrimaryCurrInput(e.target.value)}
-                  className="text-input"
-                >
-                  <option value="RUB">RUB (₽)</option>
-                  <option value="USD">USD ($)</option>
-                  <option value="EUR">EUR (€)</option>
-                  <option value="KZT">KZT (₸)</option>
-                  <option value="BYN">BYN (Br)</option>
-                  <option value="AED">AED</option>
-                </select>
-              </div>
+              <label className="field-label">Основная валюта</label>
+              <select
+                value={primaryCurrency}
+                onChange={(e) => setPrimaryCurrency(e.target.value)}
+                className="text-input"
+              >
+                {['RUB', 'USD', 'EUR', 'KZT', 'BYN', 'AED', 'TRY'].map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
 
               <button type="submit" className="primary-btn-full">
                 Сохранить профиль
@@ -710,26 +621,19 @@ export function App() {
             </form>
 
             <div className="backup-section">
-              <div className="block-label">Резервная копия на iPhone</div>
-              <p className="card-sub" style={{ marginBottom: 10 }}>
-                Все данные и фото хранятся локально в телефоне. Сохраняйте копию в «Файлы» или iCloud.
+              <label className="field-label">Локальная база данных (без облака)</label>
+              <p className="card-subtitle">
+                Все записи и фото хранятся прямо в вашем телефоне. Сохраняйте копию в «Файлы» iPhone, чтобы не потерять данные.
               </p>
 
-              <div className="grid-2-inputs">
-                <button
-                  type="button"
-                  className="outline-chip-btn"
-                  style={{ justifyContent: 'center', padding: '11px' }}
-                  onClick={handleExportBackup}
-                >
+              <div className="finance-action-row">
+                <button type="button" className="outline-chip-btn" onClick={handleExportBackup}>
                   <Download size={16} />
                   <span>Скачать копию</span>
                 </button>
-
                 <button
                   type="button"
                   className="outline-chip-btn"
-                  style={{ justifyContent: 'center', padding: '11px' }}
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <Upload size={16} />
@@ -740,16 +644,16 @@ export function App() {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="application/json,.json"
+                accept=".json,application/json"
                 onChange={handleImportBackup}
                 style={{ display: 'none' }}
               />
 
               {backupStatus && (
-                <p className="info-banner" style={{ marginTop: 10 }}>
-                  <CheckCircle2 size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-                  {backupStatus}
-                </p>
+                <div className="verified-notice">
+                  <CheckCircle2 size={16} />
+                  <span>{backupStatus}</span>
+                </div>
               )}
             </div>
           </div>
