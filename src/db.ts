@@ -9,13 +9,14 @@ import {
   FoodEntry,
   FoodProduct,
   NoteItem,
+  SavingsGoal,
   ShoppingItem,
   TaskItem,
   UserProfile,
 } from './types';
 
 const DB_NAME = 'my_life_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export type StoreName =
   | 'meta'
@@ -24,6 +25,7 @@ export type StoreName =
   | 'categories'
   | 'rates'
   | 'transactions'
+  | 'savingsGoals'
   | 'tasks'
   | 'notes'
   | 'familyMembers'
@@ -38,6 +40,7 @@ const ALL_STORES: StoreName[] = [
   'categories',
   'rates',
   'transactions',
+  'savingsGoals',
   'tasks',
   'notes',
   'familyMembers',
@@ -165,6 +168,7 @@ export async function exportFullBackup(): Promise<AppBackupPayload> {
     categories,
     rates,
     transactions,
+    savingsGoals,
     tasks,
     notes,
     familyMembers,
@@ -178,6 +182,7 @@ export async function exportFullBackup(): Promise<AppBackupPayload> {
     getAllFromStore<FinanceCategory>('categories'),
     getAllFromStore<CurrencyRate>('rates'),
     getAllFromStore<FinanceTransaction>('transactions'),
+    getAllFromStore<SavingsGoal>('savingsGoals'),
     getAllFromStore<TaskItem>('tasks'),
     getAllFromStore<NoteItem>('notes'),
     getAllFromStore<FamilyMember>('familyMembers'),
@@ -187,7 +192,7 @@ export async function exportFullBackup(): Promise<AppBackupPayload> {
   ]);
 
   return {
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     profile: profiles[0] || DEFAULT_PROFILE,
     products,
@@ -195,6 +200,7 @@ export async function exportFullBackup(): Promise<AppBackupPayload> {
     categories,
     rates,
     transactions,
+    savingsGoals,
     tasks,
     notes,
     familyMembers,
@@ -222,6 +228,7 @@ export async function importFullBackup(payload: AppBackupPayload): Promise<void>
     (payload.categories || DEFAULT_CATEGORIES).forEach((item) => tx.objectStore('categories').put(item));
     (payload.rates || DEFAULT_RATES).forEach((item) => tx.objectStore('rates').put(item));
     (payload.transactions || []).forEach((item) => tx.objectStore('transactions').put(item));
+    (payload.savingsGoals || []).forEach((item) => tx.objectStore('savingsGoals').put(item));
     (payload.tasks || []).forEach((item) => tx.objectStore('tasks').put(item));
     (payload.notes || []).forEach((item) => tx.objectStore('notes').put(item));
     (payload.familyMembers || []).forEach((item) => tx.objectStore('familyMembers').put(item));
