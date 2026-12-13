@@ -2,18 +2,21 @@ import React, { useMemo, useState } from 'react';
 import {
   Plus,
   Trash2,
-  ArrowUpRight,
-  ArrowDownLeft,
-  RefreshCw,
-  Filter,
-  X,
-  Wallet,
   TrendingUp,
+  TrendingDown,
+  Wallet,
+  X,
+  RefreshCw,
+  Tag,
+  PiggyBank,
+  ArrowUpCircle,
+  ArrowDownCircle,
 } from 'lucide-react';
 import {
   CurrencyRate,
   FinanceCategory,
   FinanceTransaction,
+  SavingsGoal,
   TransactionType,
   UserProfile,
 } from './types';
@@ -24,27 +27,24 @@ interface FinanceViewProps {
   categories: FinanceCategory[];
   rates: CurrencyRate[];
   transactions: FinanceTransaction[];
+  savingsGoals: SavingsGoal[];
   onAddTransaction: (tx: FinanceTransaction) => Promise<void>;
   onDeleteTransaction: (id: string) => Promise<void>;
   onAddCategory: (cat: FinanceCategory) => Promise<void>;
-  onSaveRate: (rate: CurrencyRate) => Promise<void>;
+  onUpdateRate: (rate: CurrencyRate) => Promise<void>;
+  onSaveSavingsGoal: (goal: SavingsGoal) => Promise<void>;
+  onDeleteSavingsGoal: (id: string) => Promise<void>;
 }
 
-const CURRENCY_SYMBOLS: Record<string, string> = {
-  RUB: '₽',
-  USD: '$',
-  EUR: '€',
-  KZT: '₸',
-  BYN: 'Br',
-  AED: 'AED',
-};
+type PeriodFilter = '7d' | '30d' | 'all';
 
-function formatMoney(amount: number, currency: string): string {
-  const sym = CURRENCY_SYMBOLS[currency] || currency;
-  const formatted = new Intl.NumberFormat('ru-RU', {
-    maximumFractionDigits: 2,
-  }).format(amount);
-  return `${formatted} ${sym}`;
+const PRESET_CURRENCIES = ['RUB', 'USD', 'EUR', 'KZT', 'BYN', 'AED', 'TRY'];
+const COLOR_PALETTE = ['#10b981', '#3b82f6', '#f59e0b', '#ec4899', '#8b5cf6', '#14b8a6', '#ef4444'];
+
+function daysAgoISO(days: number): string {
+  const now = new Date();
+  now.setDate(now.getDate() - days);
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().split('T')[0];
 }
 
 export const FinanceView: React.FC<FinanceViewProps> = ({
@@ -52,374 +52,450 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   categories,
   rates,
   transactions,
+  savingsGoals,
   onAddTransaction,
   onDeleteTransaction,
   onAddCategory,
-  onSaveRate,
+  onUpdateRate,
+  onSaveSavingsGoal,
+  onDeleteSavingsGoal,
 }) => {
-  const [period, setPeriod] = useState<'month' | 'week' | 'all'>('month');
-  const [filterCategory, setFilterCategory] = useState<string>('all');
+  const [period, setPeriod] = useState<PeriodFilter>('30d');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
 
   const [txModalType, setTxModalType] = useState<TransactionType | null>(null);
   const [amount, setAmount] = useState('');
-  const [currency, setCurrency] = useState(profile.primaryCurrency || 'RUB');
+  const [currency, setCurrency] = useState(profile.primaryCurrency);
   const [categoryId, setCategoryId] = useState('');
-  const [date, setDate] = useState(getTodayISO());
+  const [txDate, setTxDate] = useState(getTodayISO());
   const [comment, setComment] = useState('');
 
-  // Новая пользовательская категория
+  const [ratesModalOpen, setRatesModalOpen] = useState(false);
+  const [newRateCode, setNewRateCode] = useState('USD');
+  const [newRateValue, setNewRateValue] = useState('');
+
   const [catModalOpen, setCatModalOpen] = useState(false);
   const [newCatName, setNewCatName] = useState('');
   const [newCatType, setNewCatType] = useState<TransactionType>('expense');
-  const [newCatColor, setNewCatColor] = useState('#10b981');
+  const [newCatColor, setNewCatColor] = useState(COLOR_PALETTE[0]);
 
-  // Курсы валют
-  const [ratesModalOpen, setRatesModalOpen] = useState(false);
-  const [rateCode, setRateCode] = useState('USD');
-  const [rateValue, setRateValue] = useState('');
+  const [newGoalOpen, setNewGoalOpen] = useState(false);
+  const [goalTitle, setGoalTitle] = useState('');
+  const [goalTarget, setGoalTarget] = useState('');
+  const [goalInitial, setGoalInitial] = useState('');
+  const [goalCurrency, setGoalCurrency] = useState(profile.primaryCurrency);
+  const [goalColor, setGoalColor] = useState(COLOR_PALETTE[0]);
 
-  const primaryCurrency = profile.primaryCurrency || 'RUB';
+  const [adjustGoal, setAdjustGoal] = useState<{ goal: SavingsGoal; mode: 'add' | 'withdraw' } | null>(null);
+  const [adjustAmount, setAdjustAmount] = useState('');
 
   const rateMap = useMemo(() => {
-    const map: Record<string, CurrencyRate> = {};
-    for (const r of rates) {
-      map[r.code] = r;
-    }
-    if (!map[primaryCurrency]) {
-      map[primaryCurrency] = {
-        code: primaryCurrency,
+    const map = new Map<string, CurrencyRate>();
+    rates.forEach((r) => map.set(r.code.toUpperCase(), r));
+    if (!map.has(profile.primaryCurrency)) {
+      map.set(profile.primaryCurrency, {
+        code: profile.primaryCurrency,
         rateToPrimary: 1,
         updatedAt: getTodayISO(),
-      };
+      });
     }
     return map;
-  }, [rates, primaryCurrency]);
+  }, [rates, profile.primaryCurrency]);
 
-  // Остатки по каждой валюте отдельно (без смешивания)
   const balancesByCurrency = useMemo(() => {
-    const map: Record<string, number> = {};
+    const map = new Map<string, number>();
     for (const tx of transactions) {
-      const sign = tx.type === 'income' ? 1 : -1;
-      map[tx.currency] = (map[tx.currency] || 0) + sign * tx.amount;
+      const cur = tx.currency.toUpperCase();
+      const delta = tx.type === 'income' ? tx.amount : -tx.amount;
+      map.set(cur, (map.get(cur) || 0) + delta);
     }
-    return Object.entries(map).filter(([, val]) => val !== 0 || map[primaryCurrency] !== undefined);
-  }, [transactions, primaryCurrency]);
+    return Array.from(map.entries()).map(([code, balance]) => ({
+      code,
+      balance: Math.round(balance * 100) / 100,
+    }));
+  }, [transactions]);
 
-  // Общий баланс в основной валюте через конвертацию по зафиксированному курсу
-  const totalBalancePrimary = useMemo(() => {
-    return transactions.reduce((sum, tx) => {
-      const sign = tx.type === 'income' ? 1 : -1;
-      const rate = tx.currency === primaryCurrency ? 1 : tx.rateToPrimary || 1;
-      return sum + sign * tx.amount * rate;
-    }, 0);
-  }, [transactions, primaryCurrency]);
+  const totalBalanceInPrimary = useMemo(() => {
+    let total = 0;
+    for (const { code, balance } of balancesByCurrency) {
+      const rateObj = rateMap.get(code);
+      const rate = code === profile.primaryCurrency ? 1 : rateObj?.rateToPrimary || 1;
+      total += balance * rate;
+    }
+    return Math.round(total);
+  }, [balancesByCurrency, rateMap, profile.primaryCurrency]);
 
-  // Фильтрация операций по периоду и категории
+  const totalSavingsInPrimary = useMemo(() => {
+    let total = 0;
+    for (const goal of savingsGoals) {
+      const code = goal.currency.toUpperCase();
+      const rateObj = rateMap.get(code);
+      const rate = code === profile.primaryCurrency ? 1 : rateObj?.rateToPrimary || 1;
+      total += goal.currentAmount * rate;
+    }
+    return Math.round(total);
+  }, [savingsGoals, rateMap, profile.primaryCurrency]);
+
   const filteredTransactions = useMemo(() => {
-    const today = getTodayISO();
-    const currentMonthPrefix = today.slice(0, 7);
-
-    const sevenDaysAgo = (() => {
-      const d = new Date();
-      d.setDate(d.getDate() - 7);
-      return d.toISOString().split('T')[0];
-    })();
-
+    const minDate = period === '7d' ? daysAgoISO(7) : period === '30d' ? daysAgoISO(30) : '0000-01-01';
     return transactions
-      .filter((tx) => {
-        if (period === 'month' && !tx.date.startsWith(currentMonthPrefix)) return false;
-        if (period === 'week' && tx.date < sevenDaysAgo) return false;
-        if (filterCategory !== 'all' && tx.categoryId !== filterCategory) return false;
-        return true;
-      })
+      .filter((tx) => tx.date >= minDate)
+      .filter((tx) => selectedCategoryId === 'all' || tx.categoryId === selectedCategoryId)
       .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
-  }, [transactions, period, filterCategory]);
+  }, [transactions, period, selectedCategoryId]);
 
-  // Доходы и расходы за выбранный период (в основной валюте)
   const periodSummary = useMemo(() => {
     let income = 0;
     let expense = 0;
     for (const tx of filteredTransactions) {
-      const rate = tx.currency === primaryCurrency ? 1 : tx.rateToPrimary || 1;
-      const val = tx.amount * rate;
-      if (tx.type === 'income') income += val;
-      else expense += val;
+      const inPrimary = tx.amount * (tx.currency === profile.primaryCurrency ? 1 : tx.rateToPrimary);
+      if (tx.type === 'income') income += inPrimary;
+      else expense += inPrimary;
     }
     return {
-      income: Math.round(income * 100) / 100,
-      expense: Math.round(expense * 100) / 100,
-      net: Math.round((income - expense) * 100) / 100,
+      income: Math.round(income),
+      expense: Math.round(expense),
+      net: Math.round(income - expense),
     };
-  }, [filteredTransactions, primaryCurrency]);
+  }, [filteredTransactions, profile.primaryCurrency]);
 
-  // Расходы по категориям для наглядной диаграммы
-  const expenseByCategory = useMemo(() => {
-    const map: Record<string, number> = {};
+  const expenseBreakdown = useMemo(() => {
+    const map = new Map<string, number>();
     let totalExp = 0;
     for (const tx of filteredTransactions) {
       if (tx.type !== 'expense') continue;
-      const rate = tx.currency === primaryCurrency ? 1 : tx.rateToPrimary || 1;
-      const val = tx.amount * rate;
-      map[tx.categoryId] = (map[tx.categoryId] || 0) + val;
+      const val = tx.amount * (tx.currency === profile.primaryCurrency ? 1 : tx.rateToPrimary);
+      map.set(tx.categoryId, (map.get(tx.categoryId) || 0) + val);
       totalExp += val;
     }
-
-    return Object.entries(map)
-      .map(([catId, amountPrimary]) => {
+    return Array.from(map.entries())
+      .map(([catId, sum]) => {
         const cat = categories.find((c) => c.id === catId);
         return {
           categoryId: catId,
-          name: cat?.name || 'Без категории',
+          name: cat?.name || 'Категория',
           color: cat?.color || '#64748b',
-          amount: Math.round(amountPrimary * 100) / 100,
-          percent: totalExp > 0 ? Math.round((amountPrimary / totalExp) * 100) : 0,
+          amount: Math.round(sum),
+          percent: totalExp > 0 ? Math.round((sum / totalExp) * 100) : 0,
         };
       })
       .sort((a, b) => b.amount - a.amount);
-  }, [filteredTransactions, categories, primaryCurrency]);
+  }, [filteredTransactions, categories, profile.primaryCurrency]);
 
-  const openTransactionModal = (type: TransactionType) => {
+  const openTxModal = (type: TransactionType) => {
     setTxModalType(type);
     setAmount('');
-    setCurrency(primaryCurrency);
-    const firstCat = categories.find((c) => c.type === type);
-    setCategoryId(firstCat ? firstCat.id : '');
-    setDate(getTodayISO());
+    setCurrency(profile.primaryCurrency);
+    const defaultCat = categories.find((c) => c.type === type);
+    setCategoryId(defaultCat?.id || '');
+    setTxDate(getTodayISO());
     setComment('');
   };
 
   const handleSaveTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!txModalType) return;
-    const numAmount = Math.max(0.01, Number(amount.replace(',', '.')) || 0);
+    const numAmount = Math.max(0, Number(amount) || 0);
     if (numAmount <= 0) return;
 
-    const currentRateObj = rateMap[currency];
-    const rateToPrimary = currency === primaryCurrency ? 1 : currentRateObj?.rateToPrimary || 1;
-    const rateDate = currentRateObj?.updatedAt || getTodayISO();
+    const upperCur = currency.toUpperCase();
+    const rateInfo = rateMap.get(upperCur);
+    const rateToPrimary = upperCur === profile.primaryCurrency ? 1 : rateInfo?.rateToPrimary || 1;
+    const rateDate = upperCur === profile.primaryCurrency ? txDate : rateInfo?.updatedAt || getTodayISO();
 
-    const tx: FinanceTransaction = {
+    await onAddTransaction({
       id: `tx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       type: txModalType,
       amount: numAmount,
-      currency,
+      currency: upperCur,
       rateToPrimary,
       rateDate,
-      categoryId: categoryId || (txModalType === 'expense' ? 'cat_other_exp' : 'cat_other_inc'),
-      date,
+      categoryId,
+      date: txDate,
       comment: comment.trim(),
       createdAt: new Date().toISOString(),
-    };
-
-    await onAddTransaction(tx);
+    });
     setTxModalType(null);
+  };
+
+  const handleSaveRate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = Number(newRateValue);
+    if (!newRateCode.trim() || val <= 0) return;
+    await onUpdateRate({
+      code: newRateCode.trim().toUpperCase(),
+      rateToPrimary: val,
+      updatedAt: getTodayISO(),
+    });
+    setNewRateValue('');
   };
 
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCatName.trim()) return;
-    const created: FinanceCategory = {
+    await onAddCategory({
       id: `cat_custom_${Date.now()}`,
       name: newCatName.trim(),
       type: newCatType,
       icon: 'Tag',
       color: newCatColor,
       isCustom: true,
-    };
-    await onAddCategory(created);
+    });
     setNewCatName('');
     setCatModalOpen(false);
-    if (txModalType === created.type) {
-      setCategoryId(created.id);
-    }
   };
 
-  const handleUpdateRate = async (e: React.FormEvent) => {
+  const handleCreateSavingsGoal = async (e: React.FormEvent) => {
     e.preventDefault();
-    const num = Number(rateValue.replace(',', '.'));
-    if (!rateCode.trim() || !num || num <= 0) return;
-    await onSaveRate({
-      code: rateCode.trim().toUpperCase(),
-      rateToPrimary: num,
-      updatedAt: getTodayISO(),
+    const target = Math.max(1, Number(goalTarget) || 0);
+    const initial = Math.max(0, Number(goalInitial) || 0);
+    if (!goalTitle.trim() || target <= 0) return;
+
+    await onSaveSavingsGoal({
+      id: `sav_${Date.now()}`,
+      title: goalTitle.trim(),
+      targetAmount: target,
+      currentAmount: initial,
+      currency: goalCurrency.toUpperCase(),
+      color: goalColor,
+      createdAt: new Date().toISOString(),
     });
-    setRateValue('');
-    setRatesModalOpen(false);
+    setGoalTitle('');
+    setGoalTarget('');
+    setGoalInitial('');
+    setNewGoalOpen(false);
   };
 
-  const availableCurrencies = useMemo(() => {
-    const set = new Set<string>([primaryCurrency, 'RUB', 'USD', 'EUR', ...rates.map((r) => r.code)]);
-    return Array.from(set);
-  }, [primaryCurrency, rates]);
+  const handleAdjustSavings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adjustGoal) return;
+    const delta = Math.max(0, Number(adjustAmount) || 0);
+    if (delta <= 0) return;
+
+    const nextAmount =
+      adjustGoal.mode === 'add'
+        ? adjustGoal.goal.currentAmount + delta
+        : Math.max(0, adjustGoal.goal.currentAmount - delta);
+
+    await onSaveSavingsGoal({
+      ...adjustGoal.goal,
+      currentAmount: Math.round(nextAmount * 100) / 100,
+    });
+    setAdjustGoal(null);
+    setAdjustAmount('');
+  };
 
   return (
     <div className="section-stack">
-      {/* Главная карточка баланса */}
       <div className="hero-card">
         <div className="hero-card-top">
           <div>
-            <span className="eyebrow">Общий капитал (по курсу)</span>
-            <h2 className="hero-number">{formatMoney(totalBalancePrimary, primaryCurrency)}</h2>
+            <span className="eyebrow">Рабочий баланс ({profile.primaryCurrency})</span>
+            <h2 className="hero-number">
+              {totalBalanceInPrimary.toLocaleString('ru-RU')} {profile.primaryCurrency}
+            </h2>
           </div>
-          <button
-            type="button"
-            className="pill-btn"
-            onClick={() => {
-              setRateCode('USD');
-              setRateValue(String(rateMap['USD']?.rateToPrimary || ''));
-              setRatesModalOpen(true);
-            }}
-          >
+          <button type="button" className="pill-btn" onClick={() => setRatesModalOpen(true)}>
             <RefreshCw size={13} />
             <span>Курсы</span>
           </button>
         </div>
 
-        {/* Раздельные остатки по каждой валюте */}
         {balancesByCurrency.length > 0 && (
-          <div className="currency-wallets-row">
-            {balancesByCurrency.map(([curr, val]) => (
-              <div key={curr} className="wallet-chip">
-                <span className="wallet-code">{curr}</span>
-                <strong>{formatMoney(val, curr)}</strong>
+          <div className="currency-pills-row">
+            {balancesByCurrency.map((item) => {
+              const rateObj = rateMap.get(item.code);
+              return (
+                <div key={item.code} className="currency-chip">
+                  <strong>
+                    {item.balance.toLocaleString('ru-RU')} {item.code}
+                  </strong>
+                  {item.code !== profile.primaryCurrency && rateObj && (
+                    <span>
+                      курс {rateObj.rateToPrimary} от {rateObj.updatedAt}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="finance-action-row">
+          <button type="button" className="btn-income" onClick={() => openTxModal('income')}>
+            <TrendingUp size={17} />
+            <span>+ Доход</span>
+          </button>
+          <button type="button" className="btn-expense" onClick={() => openTxModal('expense')}>
+            <TrendingDown size={17} />
+            <span>− Расход</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Отдельный блок: Накопления (копилки) */}
+      <div className="surface-card">
+        <div className="card-header-row">
+          <div>
+            <div className="modal-title-row">
+              <PiggyBank size={18} className="text-accent" />
+              <h3 className="card-title">Накопления</h3>
+            </div>
+            <p className="card-subtitle">
+              Отдельный капитал: {totalSavingsInPrimary.toLocaleString('ru-RU')} {profile.primaryCurrency}
+            </p>
+          </div>
+          <button type="button" className="add-circle-btn" onClick={() => setNewGoalOpen(true)}>
+            <Plus size={18} />
+          </button>
+        </div>
+
+        {savingsGoals.length === 0 ? (
+          <p className="empty-hint">
+            Создайте копилку для подушки безопасности, отпуска или крупной покупки. Средства считаются отдельно от текущего баланса.
+          </p>
+        ) : (
+          <div className="entry-list">
+            {savingsGoals.map((goal) => {
+              const pct = Math.min(100, Math.round((goal.currentAmount / Math.max(1, goal.targetAmount)) * 100));
+              return (
+                <div key={goal.id} className="cat-bar-item">
+                  <div className="cat-bar-head">
+                    <div className="cat-dot-name">
+                      <span className="color-dot" style={{ backgroundColor: goal.color }} />
+                      <strong>{goal.title}</strong>
+                    </div>
+                    <div className="row-actions">
+                      <span className="entry-meta">
+                        {goal.currentAmount.toLocaleString('ru-RU')} / {goal.targetAmount.toLocaleString('ru-RU')} {goal.currency} ({pct}%)
+                      </span>
+                      <button
+                        type="button"
+                        className="delete-icon-btn"
+                        onClick={() => onDeleteSavingsGoal(goal.id)}
+                        title="Удалить копилку"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="progress-track-sm">
+                    <div
+                      className="progress-fill-dynamic"
+                      style={{ width: `${pct}%`, backgroundColor: goal.color }}
+                    />
+                  </div>
+                  <div className="row-actions" style={{ marginTop: 4 }}>
+                    <button
+                      type="button"
+                      className="ghost-btn-sm"
+                      onClick={() => {
+                        setAdjustGoal({ goal, mode: 'add' });
+                        setAdjustAmount('');
+                      }}
+                    >
+                      <ArrowUpCircle size={14} />
+                      <span>Пополнить</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost-btn-sm"
+                      onClick={() => {
+                        setAdjustGoal({ goal, mode: 'withdraw' });
+                        setAdjustAmount('');
+                      }}
+                    >
+                      <ArrowDownCircle size={14} />
+                      <span>Снять</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <div className="filter-bar">
+        <div className="segmented-control">
+          {(
+            [
+              { id: '7d', label: '7 дней' },
+              { id: '30d', label: 'Месяц' },
+              { id: 'all', label: 'Всё время' },
+            ] as Array<{ id: PeriodFilter; label: string }>
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`seg-btn ${period === item.id ? 'active' : ''}`}
+              onClick={() => setPeriod(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        <button type="button" className="outline-chip-btn" onClick={() => setCatModalOpen(true)}>
+          <Tag size={14} />
+          <span>+ Категория</span>
+        </button>
+      </div>
+
+      <div className="stats-3-grid surface-card">
+        <div className="stat-mini">
+          <span className="stat-val text-income">+{periodSummary.income.toLocaleString('ru-RU')}</span>
+          <span className="stat-lbl">Доходы</span>
+        </div>
+        <div className="stat-mini">
+          <span className="stat-val text-expense">−{periodSummary.expense.toLocaleString('ru-RU')}</span>
+          <span className="stat-lbl">Расходы</span>
+        </div>
+        <div className="stat-mini">
+          <span className="stat-val">{periodSummary.net.toLocaleString('ru-RU')}</span>
+          <span className="stat-lbl">Итог периода</span>
+        </div>
+      </div>
+
+      {expenseBreakdown.length > 0 && (
+        <div className="surface-card">
+          <h3 className="card-title">Расходы по категориям</h3>
+          <div className="category-bars">
+            {expenseBreakdown.map((item) => (
+              <div key={item.categoryId} className="cat-bar-item">
+                <div className="cat-bar-head">
+                  <div className="cat-dot-name">
+                    <span className="color-dot" style={{ backgroundColor: item.color }} />
+                    <span>{item.name}</span>
+                  </div>
+                  <strong>
+                    {item.amount.toLocaleString('ru-RU')} {profile.primaryCurrency} ({item.percent}%)
+                  </strong>
+                </div>
+                <div className="progress-track-sm">
+                  <div
+                    className="progress-fill-dynamic"
+                    style={{ width: `${item.percent}%`, backgroundColor: item.color }}
+                  />
+                </div>
               </div>
             ))}
           </div>
-        )}
-
-        <div className="finance-cta-row">
-          <button
-            type="button"
-            className="finance-btn-income"
-            onClick={() => openTransactionModal('income')}
-          >
-            <ArrowDownLeft size={18} />
-            <span>Доход</span>
-          </button>
-          <button
-            type="button"
-            className="finance-btn-expense"
-            onClick={() => openTransactionModal('expense')}
-          >
-            <ArrowUpRight size={18} />
-            <span>Расход</span>
-          </button>
         </div>
-      </div>
+      )}
 
-      {/* Переключатель периода и сводка */}
       <div className="surface-card">
-        <div className="segmented-control">
-          <button
-            type="button"
-            className={period === 'week' ? 'active' : ''}
-            onClick={() => setPeriod('week')}
-          >
-            7 дней
-          </button>
-          <button
-            type="button"
-            className={period === 'month' ? 'active' : ''}
-            onClick={() => setPeriod('month')}
-          >
-            Этот месяц
-          </button>
-          <button
-            type="button"
-            className={period === 'all' ? 'active' : ''}
-            onClick={() => setPeriod('all')}
-          >
-            Всё время
-          </button>
-        </div>
-
-        <div className="stats-3-grid" style={{ marginTop: '14px' }}>
-          <div className="stat-mini">
-            <span className="stat-val text-positive">
-              +{formatMoney(periodSummary.income, primaryCurrency)}
-            </span>
-            <span className="stat-lbl">Доходы</span>
-          </div>
-          <div className="stat-mini">
-            <span className="stat-val text-negative">
-              -{formatMoney(periodSummary.expense, primaryCurrency)}
-            </span>
-            <span className="stat-lbl">Расходы</span>
-          </div>
-          <div className="stat-mini">
-            <span className="stat-val">{formatMoney(periodSummary.net, primaryCurrency)}</span>
-            <span className="stat-lbl">Итог периода</span>
-          </div>
-        </div>
-
-        {/* График расходов по категориям */}
-        {expenseByCategory.length > 0 && (
-          <div className="category-chart-block">
-            <div className="block-label" style={{ marginTop: '16px' }}>
-              Структура расходов
-            </div>
-            <div className="stacked-bar">
-              {expenseByCategory.map((item) => (
-                <div
-                  key={item.categoryId}
-                  style={{
-                    width: `${Math.max(4, item.percent)}%`,
-                    backgroundColor: item.color,
-                  }}
-                  title={`${item.name}: ${item.percent}%`}
-                />
-              ))}
-            </div>
-
-            <div className="category-breakdown-list">
-              {expenseByCategory.map((item) => (
-                <div key={item.categoryId} className="cat-stat-row">
-                  <div className="cat-stat-left">
-                    <span
-                      className="color-dot"
-                      style={{ backgroundColor: item.color }}
-                    />
-                    <span>{item.name}</span>
-                  </div>
-                  <div className="cat-stat-right">
-                    <strong>{formatMoney(item.amount, primaryCurrency)}</strong>
-                    <span className="cat-pct">{item.percent}%</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* История операций с фильтром */}
-      <div className="surface-card">
-        <div className="card-row-header">
-          <div>
-            <h3 className="card-title">История операций</h3>
-            <p className="card-sub">Записей: {filteredTransactions.length}</p>
-          </div>
-          <button
-            type="button"
-            className="ghost-btn-sm"
-            onClick={() => setCatModalOpen(true)}
-          >
-            <Plus size={14} />
-            <span>Категория</span>
-          </button>
-        </div>
-
-        <div className="filter-bar">
-          <Filter size={15} className="text-muted" />
+        <div className="card-header-row">
+          <h3 className="card-title">История операций</h3>
           <select
-            value={filterCategory}
-            onChange={(e) => setFilterCategory(e.target.value)}
-            className="filter-select"
+            value={selectedCategoryId}
+            onChange={(e) => setSelectedCategoryId(e.target.value)}
+            className="compact-select"
           >
             <option value="all">Все категории</option>
-            {categories.map((cat) => (
-              <option key={cat.id} value={cat.id}>
-                {cat.name} ({cat.type === 'income' ? 'доход' : 'расход'})
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
               </option>
             ))}
           </select>
@@ -431,43 +507,33 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           <div className="entry-list">
             {filteredTransactions.map((tx) => {
               const cat = categories.find((c) => c.id === tx.categoryId);
-              const isForeign = tx.currency !== primaryCurrency;
-              const converted = Math.round(tx.amount * tx.rateToPrimary * 100) / 100;
-
               return (
                 <div key={tx.id} className="entry-row">
-                  <div className="tx-left">
-                    <span
-                      className="tx-badge-dot"
-                      style={{ backgroundColor: cat?.color || '#64748b' }}
-                    />
-                    <div className="entry-info">
-                      <div className="entry-title">
-                        {cat?.name || 'Операция'}
-                        {tx.comment ? ` · ${tx.comment}` : ''}
-                      </div>
-                      <div className="entry-meta">
-                        {tx.date}
-                        {isForeign
-                          ? ` · ≈ ${formatMoney(converted, primaryCurrency)} (курс ${tx.rateToPrimary} от ${tx.rateDate})`
-                          : ''}
-                      </div>
+                  <div className="entry-info">
+                    <div className="entry-title">
+                      <span
+                        className="color-dot"
+                        style={{ backgroundColor: cat?.color || '#64748b' }}
+                      />
+                      <span>{cat?.name || 'Операция'}</span>
+                    </div>
+                    <div className="entry-meta">
+                      {tx.date}
+                      {tx.comment ? ` · ${tx.comment}` : ''}
+                      {tx.currency !== profile.primaryCurrency
+                        ? ` · курс ${tx.rateToPrimary} (${tx.rateDate})`
+                        : ''}
                     </div>
                   </div>
                   <div className="entry-right">
-                    <span
-                      className={`tx-amount ${
-                        tx.type === 'income' ? 'text-positive' : 'text-negative'
-                      }`}
-                    >
-                      {tx.type === 'income' ? '+' : '-'}
-                      {formatMoney(tx.amount, tx.currency)}
+                    <span className={tx.type === 'income' ? 'amount-income' : 'amount-expense'}>
+                      {tx.type === 'income' ? '+' : '−'}
+                      {tx.amount.toLocaleString('ru-RU')} {tx.currency}
                     </span>
                     <button
                       type="button"
                       className="delete-icon-btn"
                       onClick={() => onDeleteTransaction(tx.id)}
-                      aria-label="Удалить операцию"
                     >
                       <Trash2 size={15} />
                     </button>
@@ -479,7 +545,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         )}
       </div>
 
-      {/* Модальное окно добавления дохода/расхода */}
       {txModalType && (
         <div className="modal-backdrop">
           <div className="modal-sheet">
@@ -488,11 +553,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 <Wallet size={19} className="text-accent" />
                 <h3>{txModalType === 'income' ? 'Новый доход' : 'Новый расход'}</h3>
               </div>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setTxModalType(null)}
-              >
+              <button type="button" className="icon-btn" onClick={() => setTxModalType(null)}>
                 <X size={20} />
               </button>
             </div>
@@ -519,7 +580,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     onChange={(e) => setCurrency(e.target.value)}
                     className="text-input"
                   >
-                    {availableCurrencies.map((c) => (
+                    {Array.from(new Set([profile.primaryCurrency, ...PRESET_CURRENCIES])).map((c) => (
                       <option key={c} value={c}>
                         {c}
                       </option>
@@ -528,63 +589,37 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </div>
               </div>
 
-              {currency !== primaryCurrency && (
-                <div className="info-banner">
-                  Курс конвертации: 1 {currency} = {rateMap[currency]?.rateToPrimary || 1}{' '}
-                  {primaryCurrency} (от {rateMap[currency]?.updatedAt || getTodayISO()})
-                </div>
-              )}
+              <label className="field-label">Категория</label>
+              <select
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+                className="text-input"
+              >
+                {categories
+                  .filter((c) => c.type === txModalType)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+              </select>
 
-              <div>
-                <div className="label-with-action">
-                  <label className="field-label">Категория</label>
-                  <button
-                    type="button"
-                    className="back-link-btn"
-                    onClick={() => {
-                      setNewCatType(txModalType);
-                      setCatModalOpen(true);
-                    }}
-                  >
-                    + Своя категория
-                  </button>
-                </div>
-                <select
-                  value={categoryId}
-                  onChange={(e) => setCategoryId(e.target.value)}
-                  className="text-input"
-                >
-                  {categories
-                    .filter((c) => c.type === txModalType)
-                    .map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                </select>
-              </div>
+              <label className="field-label">Дата</label>
+              <input
+                type="date"
+                value={txDate}
+                onChange={(e) => setTxDate(e.target.value)}
+                className="text-input"
+              />
 
-              <div>
-                <label className="field-label">Дата</label>
-                <input
-                  type="date"
-                  required
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className="text-input"
-                />
-              </div>
-
-              <div>
-                <label className="field-label">Комментарий</label>
-                <input
-                  type="text"
-                  placeholder="Например: Пятёрочка, Яндекс Такси..."
-                  value={comment}
-                  onChange={(e) => setComment(e.target.value)}
-                  className="text-input"
-                />
-              </div>
+              <label className="field-label">Комментарий</label>
+              <input
+                type="text"
+                placeholder="Например: Пятёрочка, такси до дома..."
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+                className="text-input"
+              />
 
               <button type="submit" className="primary-btn-full">
                 Сохранить операцию
@@ -594,135 +629,218 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         </div>
       )}
 
-      {/* Модальное окно создания своей категории */}
-      {catModalOpen && (
+      {newGoalOpen && (
         <div className="modal-backdrop">
           <div className="modal-sheet">
             <div className="modal-header">
-              <h3>Новая категория</h3>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setCatModalOpen(false)}
-              >
+              <h3>Новая копилка</h3>
+              <button type="button" className="icon-btn" onClick={() => setNewGoalOpen(false)}>
                 <X size={20} />
               </button>
             </div>
-            <form onSubmit={handleCreateCategory} className="portion-editor">
+            <form onSubmit={handleCreateSavingsGoal} className="portion-editor">
               <input
                 type="text"
                 required
-                placeholder="Название категории *"
-                value={newCatName}
-                onChange={(e) => setNewCatName(e.target.value)}
+                placeholder="Название цели (например: Подушка, Отпуск)"
+                value={goalTitle}
+                onChange={(e) => setGoalTitle(e.target.value)}
                 className="text-input"
               />
-              <select
-                value={newCatType}
-                onChange={(e) => setNewCatType(e.target.value as TransactionType)}
-                className="text-input"
-              >
-                <option value="expense">Расход</option>
-                <option value="income">Доход</option>
-              </select>
-              <div>
-                <label className="field-label">Цвет метки</label>
-                <div className="chips-wrap">
-                  {['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6'].map(
-                    (clr) => (
-                      <button
-                        key={clr}
-                        type="button"
-                        onClick={() => setNewCatColor(clr)}
-                        style={{
-                          width: 28,
-                          height: 28,
-                          borderRadius: '50%',
-                          backgroundColor: clr,
-                          border: newCatColor === clr ? '3px solid #0f172a' : '2px solid transparent',
-                        }}
-                      />
-                    )
-                  )}
+              <div className="grid-2-inputs">
+                <div>
+                  <label className="field-label">Целевая сумма *</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    inputMode="decimal"
+                    required
+                    placeholder="100000"
+                    value={goalTarget}
+                    onChange={(e) => setGoalTarget(e.target.value)}
+                    className="text-input"
+                  />
+                </div>
+                <div>
+                  <label className="field-label">Валюта</label>
+                  <select
+                    value={goalCurrency}
+                    onChange={(e) => setGoalCurrency(e.target.value)}
+                    className="text-input"
+                  >
+                    {Array.from(new Set([profile.primaryCurrency, ...PRESET_CURRENCIES])).map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
+              <div>
+                <label className="field-label">Уже отложено (необязательно)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  inputMode="decimal"
+                  placeholder="0"
+                  value={goalInitial}
+                  onChange={(e) => setGoalInitial(e.target.value)}
+                  className="text-input"
+                />
+              </div>
+              <div className="colors-row">
+                {COLOR_PALETTE.map((col) => (
+                  <button
+                    key={col}
+                    type="button"
+                    className={`color-swatch ${goalColor === col ? 'active' : ''}`}
+                    style={{ backgroundColor: col }}
+                    onClick={() => setGoalColor(col)}
+                  />
+                ))}
+              </div>
               <button type="submit" className="primary-btn-full">
-                Создать категорию
+                Создать копилку
               </button>
             </form>
           </div>
         </div>
       )}
 
-      {/* Модальное окно настройки курсов валют */}
+      {adjustGoal && (
+        <div className="modal-backdrop">
+          <div className="modal-sheet">
+            <div className="modal-header">
+              <h3>
+                {adjustGoal.mode === 'add' ? 'Пополнить копилку' : 'Снять из копилки'}: {adjustGoal.goal.title}
+              </h3>
+              <button type="button" className="icon-btn" onClick={() => setAdjustGoal(null)}>
+                <X size={20} />
+              </button>
+            </div>
+            <form onSubmit={handleAdjustSavings} className="portion-editor">
+              <p className="card-subtitle">
+                Сейчас в копилке: {adjustGoal.goal.currentAmount.toLocaleString('ru-RU')} {adjustGoal.goal.currency}
+              </p>
+              <input
+                type="number"
+                step="0.01"
+                inputMode="decimal"
+                required
+                placeholder={`Сумма (${adjustGoal.goal.currency})`}
+                value={adjustAmount}
+                onChange={(e) => setAdjustAmount(e.target.value)}
+                className="text-input"
+              />
+              <button type="submit" className="primary-btn-full">
+                {adjustGoal.mode === 'add' ? 'Добавить в накопления' : 'Снять средства'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
       {ratesModalOpen && (
         <div className="modal-backdrop">
           <div className="modal-sheet">
             <div className="modal-header">
-              <div className="modal-title-row">
-                <TrendingUp size={19} className="text-accent" />
-                <h3>Курсы к {primaryCurrency}</h3>
-              </div>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setRatesModalOpen(false)}
-              >
+              <h3>Курсы валют к {profile.primaryCurrency}</h3>
+              <button type="button" className="icon-btn" onClick={() => setRatesModalOpen(false)}>
                 <X size={20} />
               </button>
             </div>
 
-            <div className="entry-list" style={{ marginBottom: 14 }}>
-              {rates
-                .filter((r) => r.code !== primaryCurrency)
-                .map((r) => (
-                  <div key={r.code} className="entry-row">
-                    <div>
-                      <strong>1 {r.code}</strong> = {r.rateToPrimary} {primaryCurrency}
-                      <div className="entry-meta">Обновлено: {r.updatedAt}</div>
-                    </div>
-                    <button
-                      type="button"
-                      className="ghost-btn-sm"
-                      onClick={() => {
-                        setRateCode(r.code);
-                        setRateValue(String(r.rateToPrimary));
-                      }}
-                    >
-                      Изменить
-                    </button>
-                  </div>
-                ))}
+            <div className="rates-list">
+              {rates.map((r) => (
+                <div key={r.code} className="rate-row">
+                  <span>
+                    1 {r.code} = <strong>{r.rateToPrimary} {profile.primaryCurrency}</strong>
+                  </span>
+                  <small>от {r.updatedAt}</small>
+                </div>
+              ))}
             </div>
 
-            <form onSubmit={handleUpdateRate} className="portion-editor">
-              <div className="grid-2-inputs">
-                <div>
-                  <label className="field-label">Код валюты (USD, EUR...)</label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={5}
-                    value={rateCode}
-                    onChange={(e) => setRateCode(e.target.value.toUpperCase())}
-                    className="text-input"
-                  />
-                </div>
-                <div>
-                  <label className="field-label">Курс в {primaryCurrency}</label>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    required
-                    placeholder="Например: 92.5"
-                    value={rateValue}
-                    onChange={(e) => setRateValue(e.target.value)}
-                    className="text-input"
-                  />
-                </div>
+            <form onSubmit={handleSaveRate} className="portion-editor">
+              <label className="field-label">Обновить или добавить курс</label>
+              <div className="input-row">
+                <input
+                  type="text"
+                  maxLength={5}
+                  placeholder="USD"
+                  value={newRateCode}
+                  onChange={(e) => setNewRateCode(e.target.value.toUpperCase())}
+                  className="text-input"
+                  style={{ width: '90px' }}
+                />
+                <input
+                  type="number"
+                  step="0.0001"
+                  placeholder={`Цена в ${profile.primaryCurrency}`}
+                  value={newRateValue}
+                  onChange={(e) => setNewRateValue(e.target.value)}
+                  className="text-input"
+                />
+                <button type="submit" className="primary-btn">
+                  ОК
+                </button>
               </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {catModalOpen && (
+        <div className="modal-backdrop">
+          <div className="modal-sheet">
+            <div className="modal-header">
+              <h3>Новая категория</h3>
+              <button type="button" className="icon-btn" onClick={() => setCatModalOpen(false)}>
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateCategory} className="portion-editor">
+              <div className="segmented-control">
+                <button
+                  type="button"
+                  className={`seg-btn ${newCatType === 'expense' ? 'active' : ''}`}
+                  onClick={() => setNewCatType('expense')}
+                >
+                  Расход
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${newCatType === 'income' ? 'active' : ''}`}
+                  onClick={() => setNewCatType('income')}
+                >
+                  Доход
+                </button>
+              </div>
+
+              <input
+                type="text"
+                required
+                placeholder="Название категории"
+                value={newCatName}
+                onChange={(e) => setNewCatName(e.target.value)}
+                className="text-input"
+              />
+
+              <div className="colors-row">
+                {COLOR_PALETTE.map((col) => (
+                  <button
+                    key={col}
+                    type="button"
+                    className={`color-swatch ${newCatColor === col ? 'active' : ''}`}
+                    style={{ backgroundColor: col }}
+                    onClick={() => setNewCatColor(col)}
+                  />
+                ))}
+              </div>
+
               <button type="submit" className="primary-btn-full">
-                Обновить курс на сегодня
+                Создать категорию
               </button>
             </form>
           </div>
