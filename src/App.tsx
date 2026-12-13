@@ -1,401 +1,762 @@
-
-import { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Home, Utensils, Wallet, CalendarDays, Users, Plus,
-  Search, Bell, ChevronRight, TrendingUp, TrendingDown,
-  Flame, Droplets, Beef, X, Check, Clock, Heart,
-  ShoppingBag, NotebookPen, ArrowUpRight, ArrowDownRight
+  Home,
+  Utensils,
+  Wallet,
+  CalendarCheck,
+  Users,
+  Settings,
+  Download,
+  Upload,
+  Flame,
+  ArrowUpRight,
+  CheckCircle2,
+  Circle,
+  Cake,
+  ShoppingCart,
+  ChevronRight,
+  X,
+  Sparkles,
 } from 'lucide-react';
-import './style.css';
+import {
+  AppBackupPayload,
+  CurrencyRate,
+  FamilyEvent,
+  FamilyMember,
+  FamilyMemory,
+  FinanceCategory,
+  FinanceTransaction,
+  FoodEntry,
+  FoodProduct,
+  NoteItem,
+  ShoppingItem,
+  TabId,
+  TaskItem,
+  UserProfile,
+} from './types';
+import {
+  DEFAULT_PROFILE,
+  deleteFromStore,
+  exportFullBackup,
+  getAllFromStore,
+  getTodayISO,
+  importFullBackup,
+  initDatabaseWithDefaults,
+  putToStore,
+} from './db';
+import { NutritionView } from './NutritionView';
+import { FinanceView } from './FinanceView';
+import { PlansView } from './PlansView';
+import { FamilyView } from './FamilyView';
 
-type Tab = 'Главная' | 'Питание' | 'Финансы' | 'Планы' | 'Семья';
-
-type Food = {
-  id: number;
-  name: string;
-  grams: number;
-  calories: number;
-  protein: number;
-  carbs: number;
-  fat: number;
-  meal: string;
-};
-
-type Transaction = {
-  id: number;
-  title: string;
-  amount: number;
-  currency: string;
-  type: 'income' | 'expense';
-};
-
-type Task = {
-  id: number;
-  title: string;
-  done: boolean;
-};
-
-const tabs: { name: Tab; icon: typeof Home }[] = [
-  { name: 'Главная', icon: Home },
-  { name: 'Питание', icon: Utensils },
-  { name: 'Финансы', icon: Wallet },
-  { name: 'Планы', icon: CalendarDays },
-  { name: 'Семья', icon: Users }
-];
-
-const initialFood: Food[] = [];
-const initialTransactions: Transaction[] = [];
-const initialTasks: Task[] = [];
-
-function readStorage<T>(key: string, fallback: T): T {
-  try {
-    const value = localStorage.getItem(key);
-    return value ? JSON.parse(value) as T : fallback;
-  } catch {
-    return fallback;
-  }
+function formatMoneyShort(amount: number, currency: string): string {
+  const symMap: Record<string, string> = {
+    RUB: '₽',
+    USD: '$',
+    EUR: '€',
+    KZT: '₸',
+    BYN: 'Br',
+    AED: 'AED',
+  };
+  const sym = symMap[currency] || currency;
+  const formatted = new Intl.NumberFormat('ru-RU', {
+    maximumFractionDigits: 0,
+  }).format(amount);
+  return `${formatted} ${sym}`;
 }
 
-function App() {
-  const [tab, setTab] = useState<Tab>('Главная');
-  const [foods, setFoods] = useState<Food[]>(() => readStorage('mylife-foods', initialFood));
-  const [transactions, setTransactions] = useState<Transaction[]>(() => readStorage('mylife-transactions', initialTransactions));
-  const [tasks, setTasks] = useState<Task[]>(() => readStorage('mylife-tasks', initialTasks));
-  const [foodName, setFoodName] = useState('');
-  const [foodGrams, setFoodGrams] = useState('100');
-  const [foodCalories, setFoodCalories] = useState('');
-  const [foodProtein, setFoodProtein] = useState('');
-  const [foodCarbs, setFoodCarbs] = useState('');
-  const [foodFat, setFoodFat] = useState('');
-  const [meal, setMeal] = useState('Завтрак');
-  const [showFoodForm, setShowFoodForm] = useState(false);
-  const [transactionTitle, setTransactionTitle] = useState('');
-  const [transactionAmount, setTransactionAmount] = useState('');
-  const [transactionType, setTransactionType] = useState<'income' | 'expense'>('expense');
-  const [currency, setCurrency] = useState('₽');
-  const [showTransactionForm, setShowTransactionForm] = useState(false);
-  const [taskTitle, setTaskTitle] = useState('');
-  const [showTaskForm, setShowTaskForm] = useState(false);
+function getDaysUntilBirthday(birthDateISO: string, todayISO: string): number {
+  const [, bm, bd] = birthDateISO.split('-').map(Number);
+  const [ty, tm, td] = todayISO.split('-').map(Number);
+  const todayDate = new Date(ty, tm - 1, td);
+  let nextBday = new Date(ty, bm - 1, bd);
+  if (nextBday.getTime() < todayDate.getTime()) {
+    nextBday = new Date(ty + 1, bm - 1, bd);
+  }
+  return Math.round((nextBday.getTime() - todayDate.getTime()) / 86400000);
+}
 
-  useEffect(() => localStorage.setItem('mylife-foods', JSON.stringify(foods)), [foods]);
-  useEffect(() => localStorage.setItem('mylife-transactions', JSON.stringify(transactions)), [transactions]);
-  useEffect(() => localStorage.setItem('mylife-tasks', JSON.stringify(tasks)), [tasks]);
+export function App() {
+  const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [isReady, setIsReady] = useState(false);
+  const [selectedDate, setSelectedDate] = useState<string>(getTodayISO());
 
-  const totals = useMemo(() => foods.reduce(
-    (sum, food) => ({
-      calories: sum.calories + food.calories,
-      protein: sum.protein + food.protein,
-      carbs: sum.carbs + food.carbs,
-      fat: sum.fat + food.fat
-    }),
-    { calories: 0, protein: 0, carbs: 0, fat: 0 }
-  ), [foods]);
+  // Состояние всех разделов из IndexedDB
+  const [profile, setProfile] = useState<UserProfile>(DEFAULT_PROFILE);
+  const [customProducts, setCustomProducts] = useState<FoodProduct[]>([]);
+  const [foodEntries, setFoodEntries] = useState<FoodEntry[]>([]);
+  const [categories, setCategories] = useState<FinanceCategory[]>([]);
+  const [rates, setRates] = useState<CurrencyRate[]>([]);
+  const [transactions, setTransactions] = useState<FinanceTransaction[]>([]);
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [notes, setNotes] = useState<NoteItem[]>([]);
+  const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([]);
+  const [familyEvents, setFamilyEvents] = useState<FamilyEvent[]>([]);
+  const [familyMemories, setFamilyMemories] = useState<FamilyMemory[]>([]);
+  const [shoppingList, setShoppingList] = useState<ShoppingItem[]>([]);
 
-  const addFood = () => {
-    if (!foodName.trim() || !Number(foodGrams) || foodCalories === '') return;
-    const factor = Number(foodGrams) / 100;
-    setFoods(old => [...old, {
-      id: Date.now(),
-      name: foodName.trim(),
-      grams: Number(foodGrams),
-      calories: Math.round(Number(foodCalories) * factor),
-      protein: Number(foodProtein || 0) * factor,
-      carbs: Number(foodCarbs || 0) * factor,
-      fat: Number(foodFat || 0) * factor,
-      meal
-    }]);
-    setFoodName('');
-    setFoodGrams('100');
-    setFoodCalories('');
-    setFoodProtein('');
-    setFoodCarbs('');
-    setFoodFat('');
-    setShowFoodForm(false);
+  // Модалка настроек и резервного копирования
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [profileNameInput, setProfileNameInput] = useState('');
+  const [primaryCurrInput, setPrimaryCurrInput] = useState('RUB');
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadAllData = async () => {
+    await initDatabaseWithDefaults();
+    const [
+      profiles,
+      prods,
+      fEntries,
+      cats,
+      currRates,
+      txs,
+      taskItems,
+      noteItems,
+      members,
+      events,
+      memories,
+      shopItems,
+    ] = await Promise.all([
+      getAllFromStore<UserProfile>('meta'),
+      getAllFromStore<FoodProduct>('products'),
+      getAllFromStore<FoodEntry>('foodEntries'),
+      getAllFromStore<FinanceCategory>('categories'),
+      getAllFromStore<CurrencyRate>('rates'),
+      getAllFromStore<FinanceTransaction>('transactions'),
+      getAllFromStore<TaskItem>('tasks'),
+      getAllFromStore<NoteItem>('notes'),
+      getAllFromStore<FamilyMember>('familyMembers'),
+      getAllFromStore<FamilyEvent>('familyEvents'),
+      getAllFromStore<FamilyMemory>('familyMemories'),
+      getAllFromStore<ShoppingItem>('shoppingList'),
+    ]);
+
+    setProfile(profiles[0] || DEFAULT_PROFILE);
+    setCustomProducts(prods);
+    setFoodEntries(fEntries);
+    setCategories(cats);
+    setRates(currRates);
+    setTransactions(txs);
+    setTasks(taskItems);
+    setNotes(noteItems);
+    setFamilyMembers(members);
+    setFamilyEvents(events);
+    setFamilyMemories(memories);
+    setShoppingList(shopItems);
+    setIsReady(true);
   };
 
-  const addTransaction = () => {
-    if (!transactionTitle.trim() || !Number(transactionAmount)) return;
-    setTransactions(old => [...old, {
-      id: Date.now(),
-      title: transactionTitle.trim(),
-      amount: Number(transactionAmount),
-      currency,
-      type: transactionType
-    }]);
-    setTransactionTitle('');
-    setTransactionAmount('');
-    setShowTransactionForm(false);
+  useEffect(() => {
+    loadAllData();
+  }, []);
+
+  const today = getTodayISO();
+
+  // Сводка для главного экрана Dashboard
+  const dashboardData = useMemo(() => {
+    const todayFood = foodEntries.filter((e) => e.date === today);
+    const eatenCalories = todayFood.reduce((sum, e) => sum + e.calories, 0);
+    const caloriePct = Math.min(
+      100,
+      Math.round((eatenCalories / Math.max(1, profile.calorieGoal)) * 100)
+    );
+
+    const primaryCurr = profile.primaryCurrency || 'RUB';
+    const todayExpenses = transactions
+      .filter((t) => t.date === today && t.type === 'expense')
+      .reduce((sum, t) => {
+        const rate = t.currency === primaryCurr ? 1 : t.rateToPrimary || 1;
+        return sum + t.amount * rate;
+      }, 0);
+
+    const totalCapital = transactions.reduce((sum, t) => {
+      const sign = t.type === 'income' ? 1 : -1;
+      const rate = t.currency === primaryCurr ? 1 : t.rateToPrimary || 1;
+      return sum + sign * t.amount * rate;
+    }, 0);
+
+    const openTasks = tasks
+      .filter((t) => !t.completed)
+      .sort((a, b) => (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31'));
+
+    const completedTodayCount = tasks.filter(
+      (t) => t.completed && t.completedAt && t.completedAt.startsWith(today)
+    ).length;
+
+    const upcomingFamily: Array<{ id: string; title: string; subtitle: string; isBday?: boolean }> = [];
+
+    for (const m of familyMembers) {
+      if (!m.birthDate) continue;
+      const days = getDaysUntilBirthday(m.birthDate, today);
+      if (days <= 30) {
+        upcomingFamily.push({
+          id: `b_${m.id}`,
+          title: `День рождения: ${m.name}`,
+          subtitle: days === 0 ? 'Сегодня!' : `Через ${days} дн.`,
+          isBday: true,
+        });
+      }
+    }
+
+    for (const ev of familyEvents) {
+      if (ev.date >= today) {
+        upcomingFamily.push({
+          id: ev.id,
+          title: ev.title,
+          subtitle: ev.date === today ? `Сегодня${ev.time ? ` в ${ev.time}` : ''}` : ev.date,
+        });
+      }
+    }
+
+    const unboughtCount = shoppingList.filter((i) => !i.bought).length;
+
+    return {
+      eatenCalories,
+      caloriePct,
+      todayExpenses: Math.round(todayExpenses),
+      totalCapital: Math.round(totalCapital),
+      openTasks,
+      completedTodayCount,
+      upcomingFamily: upcomingFamily.slice(0, 3),
+      unboughtCount,
+    };
+  }, [foodEntries, profile, transactions, tasks, familyMembers, familyEvents, shoppingList, today]);
+
+  // Обработчики сохранения
+  const handleAddFoodEntry = async (entry: FoodEntry) => {
+    await putToStore('foodEntries', entry);
+    setFoodEntries((prev) => [...prev, entry]);
   };
 
-  const addTask = () => {
-    if (!taskTitle.trim()) return;
-    setTasks(old => [...old, { id: Date.now(), title: taskTitle.trim(), done: false }]);
-    setTaskTitle('');
-    setShowTaskForm(false);
+  const handleDeleteFoodEntry = async (id: string) => {
+    await deleteFromStore('foodEntries', id);
+    setFoodEntries((prev) => prev.filter((e) => e.id !== id));
   };
 
-  const balance = transactions.reduce(
-    (sum, item) => sum + (item.currency === '₽' ? (item.type === 'income' ? item.amount : -item.amount) : 0),
-    0
-  );
+  const handleSaveCustomProduct = async (product: FoodProduct) => {
+    await putToStore('products', product);
+    setCustomProducts((prev) => [product, ...prev.filter((p) => p.id !== product.id)]);
+  };
 
-  const today = new Date().toLocaleDateString('ru-RU', {
-    weekday: 'long', day: 'numeric', month: 'long'
-  });
+  const handleUpdateGoals = async (goals: {
+    calorieGoal: number;
+    proteinGoal: number;
+    fatGoal: number;
+    carbsGoal: number;
+  }) => {
+    const updated: UserProfile = { ...profile, ...goals };
+    await putToStore('meta', updated);
+    setProfile(updated);
+  };
+
+  const handleAddTransaction = async (tx: FinanceTransaction) => {
+    await putToStore('transactions', tx);
+    setTransactions((prev) => [...prev, tx]);
+  };
+
+  const handleDeleteTransaction = async (id: string) => {
+    await deleteFromStore('transactions', id);
+    setTransactions((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  const handleAddCategory = async (cat: FinanceCategory) => {
+    await putToStore('categories', cat);
+    setCategories((prev) => [...prev, cat]);
+  };
+
+  const handleSaveRate = async (rate: CurrencyRate) => {
+    await putToStore('rates', rate);
+    setRates((prev) => [...prev.filter((r) => r.code !== rate.code), rate]);
+  };
+
+  const handleSaveTask = async (task: TaskItem) => {
+    await putToStore('tasks', task);
+    setTasks((prev) => [...prev.filter((t) => t.id !== task.id), task]);
+  };
+
+  const handleDeleteTask = async (id: string) => {
+    await deleteFromStore('tasks', id);
+    setTasks((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  const handleSaveNote = async (note: NoteItem) => {
+    await putToStore('notes', note);
+    setNotes((prev) => [...prev.filter((n) => n.id !== note.id), note]);
+  };
+
+  const handleDeleteNote = async (id: string) => {
+    await deleteFromStore('notes', id);
+    setNotes((prev) => prev.filter((n) => n.id !== id));
+  };
+
+  const handleSaveMember = async (member: FamilyMember) => {
+    await putToStore('familyMembers', member);
+    setFamilyMembers((prev) => [...prev.filter((m) => m.id !== member.id), member]);
+  };
+
+  const handleDeleteMember = async (id: string) => {
+    await deleteFromStore('familyMembers', id);
+    setFamilyMembers((prev) => prev.filter((m) => m.id !== id));
+  };
+
+  const handleSaveEvent = async (event: FamilyEvent) => {
+    await putToStore('familyEvents', event);
+    setFamilyEvents((prev) => [...prev.filter((e) => e.id !== event.id), event]);
+  };
+
+  const handleDeleteEvent = async (id: string) => {
+    await deleteFromStore('familyEvents', id);
+    setFamilyEvents((prev) => prev.filter((e) => e.id !== id));
+  };
+
+  const handleSaveMemory = async (memory: FamilyMemory) => {
+    await putToStore('familyMemories', memory);
+    setFamilyMemories((prev) => [...prev.filter((m) => m.id !== memory.id), memory]);
+  };
+
+  const handleDeleteMemory = async (id: string) => {
+    await deleteFromStore('familyMemories', id);
+    setFamilyMemories((prev) => prev.filter((m) => m.id !== id));
+  };
+
+  const handleSaveShoppingItem = async (item: ShoppingItem) => {
+    await putToStore('shoppingList', item);
+    setShoppingList((prev) => [...prev.filter((s) => s.id !== item.id), item]);
+  };
+
+  const handleDeleteShoppingItem = async (id: string) => {
+    await deleteFromStore('shoppingList', id);
+    setShoppingList((prev) => prev.filter((s) => s.id !== id));
+  };
+
+  // Резервное копирование в файл для iPhone
+  const handleExportBackup = async () => {
+    try {
+      const payload = await exportFullBackup();
+      const json = JSON.stringify(payload, null, 2);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `my-life-backup-${getTodayISO()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setBackupStatus('Резервная копия сохранена в загрузки / «Файлы».');
+    } catch {
+      setBackupStatus('Не удалось создать резервную копию.');
+    }
+  };
+
+  const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as AppBackupPayload;
+      await importFullBackup(parsed);
+      await loadAllData();
+      setBackupStatus('Данные успешно восстановлены из файла!');
+    } catch {
+      setBackupStatus('Ошибка: выберите корректный файл резервной копии MY LIFE (.json).');
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleSaveProfileSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const updated: UserProfile = {
+      ...profile,
+      name: profileNameInput.trim() || 'Мой профиль',
+      primaryCurrency: primaryCurrInput || 'RUB',
+    };
+    await putToStore('meta', updated);
+    setProfile(updated);
+    setSettingsOpen(false);
+  };
+
+  const readableToday = useMemo(() => {
+    return new Date().toLocaleDateString('ru-RU', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+    });
+  }, []);
+
+  if (!isReady) {
+    return (
+      <div className="splash-screen">
+        <div className="splash-logo">MY LIFE</div>
+        <p>Загрузка пространства...</p>
+      </div>
+    );
+  }
+
+  const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
+    { id: 'home', label: 'Главная', icon: <Home size={20} /> },
+    { id: 'nutrition', label: 'Питание', icon: <Utensils size={20} /> },
+    { id: 'finance', label: 'Финансы', icon: <Wallet size={20} /> },
+    { id: 'plans', label: 'Планы', icon: <CalendarCheck size={20} /> },
+    { id: 'family', label: 'Семья', icon: <Users size={20} /> },
+  ];
 
   return (
     <div className="app-shell">
-      <header className="top-header">
-        <div className="brand-mark">M</div>
-        <div className="brand-copy">
-          <span className="brand-name">MY LIFE</span>
-          <span className="brand-subtitle">Твоя жизнь. В одном месте.</span>
+      {/* Верхняя шапка */}
+      <header className="top-bar">
+        <div>
+          <div className="brand-row">
+            <span className="brand-dot" />
+            <span className="brand-name">MY LIFE</span>
+          </div>
+          <p className="top-date">{readableToday}</p>
         </div>
-        <button className="header-icon" aria-label="Уведомления">
-          <Bell size={20} />
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => {
+            setProfileNameInput(profile.name);
+            setPrimaryCurrInput(profile.primaryCurrency);
+            setBackupStatus(null);
+            setSettingsOpen(true);
+          }}
+          aria-label="Настройки и резервная копия"
+        >
+          <Settings size={20} />
         </button>
       </header>
 
+      {/* Основной контент */}
       <main className="main-content">
-        {tab === 'Главная' && (
-          <>
-            <section className="welcome-block">
-              <p className="eyebrow">{today}</p>
-              <h1>Твой день начинается здесь</h1>
-              <p className="muted">Всё важное — под рукой.</p>
-            </section>
-
-            <section className="hero-card">
-              <div className="hero-top">
-                <div>
-                  <span className="hero-label">ТВОЯ АКТИВНОСТЬ</span>
-                  <h2>Сегодня</h2>
-                </div>
-                <div className="hero-icon"><Heart size={22} /></div>
-              </div>
-              <div className="hero-stats">
-                <div>
-                  <strong>{totals.calories}</strong>
-                  <span>ккал съедено</span>
-                </div>
-                <div className="hero-divider" />
-                <div>
-                  <strong>{tasks.filter(t => !t.done).length}</strong>
-                  <span>задач осталось</span>
-                </div>
-              </div>
-              <button className="hero-button" onClick={() => setTab('Питание')}>
-                Открыть дневник <ArrowUpRight size={17} />
-              </button>
-            </section>
-
-            <div className="section-heading">
-              <h2>Мои разделы</h2>
+        {activeTab === 'home' && (
+          <div className="section-stack">
+            <div className="greeting-block">
+              <h1>Привет, {profile.name}</h1>
+              <p>Единая сводка твоего дня</p>
             </div>
-            <section className="dashboard-grid">
-              <button className="dashboard-card nutrition-card" onClick={() => setTab('Питание')}>
-                <div className="tile-icon"><Utensils size={21} /></div>
-                <span>Питание</span>
-                <strong>{totals.calories} <small>ккал</small></strong>
-                <span className="tile-caption">Дневник питания</span>
-                <ChevronRight className="tile-arrow" size={18} />
-              </button>
-              <button className="dashboard-card finance-card" onClick={() => setTab('Финансы')}>
-                <div className="tile-icon"><Wallet size={21} /></div>
-                <span>Финансы</span>
-                <strong>{balance.toLocaleString('ru-RU')} <small>₽</small></strong>
-                <span className="tile-caption">Баланс операций</span>
-                <ChevronRight className="tile-arrow" size={18} />
-              </button>
-              <button className="dashboard-card plans-card" onClick={() => setTab('Планы')}>
-                <div className="tile-icon"><CalendarDays size={21} /></div>
-                <span>Планы</span>
-                <strong>{tasks.filter(t => !t.done).length}</strong>
-                <span className="tile-caption">Активные задачи</span>
-                <ChevronRight className="tile-arrow" size={18} />
-              </button>
-              <button className="dashboard-card family-card" onClick={() => setTab('Семья')}>
-                <div className="tile-icon"><Users size={21} /></div>
-                <span>Семья</span>
-                <strong>Вместе</strong>
-                <span className="tile-caption">События и воспоминания</span>
-                <ChevronRight className="tile-arrow" size={18} />
-              </button>
-            </section>
 
-            <div className="section-heading">
-              <h2>Быстрые действия</h2>
-            </div>
-            <section className="quick-actions">
-              <button onClick={() => { setTab('Питание'); setShowFoodForm(true); }}>
-                <Plus size={18} /> Добавить еду
+            {/* Виджеты Питания и Финансов в 2 колонки */}
+            <div className="bento-2-grid">
+              <button
+                type="button"
+                className="bento-card"
+                onClick={() => setActiveTab('nutrition')}
+              >
+                <div className="bento-top">
+                  <span className="bento-icon-wrap green">
+                    <Flame size={17} />
+                  </span>
+                  <ChevronRight size={16} className="text-muted" />
+                </div>
+                <div className="bento-label">Питание сегодня</div>
+                <div className="bento-value">
+                  {dashboardData.eatenCalories}{' '}
+                  <small>/ {profile.calorieGoal} ккал</small>
+                </div>
+                <div className="progress-track-sm" style={{ marginTop: 8 }}>
+                  <div
+                    className="progress-fill-accent"
+                    style={{ width: `${dashboardData.caloriePct}%` }}
+                  />
+                </div>
               </button>
-              <button onClick={() => { setTab('Финансы'); setShowTransactionForm(true); }}>
-                <Plus size={18} /> Операция
-              </button>
-              <button onClick={() => { setTab('Планы'); setShowTaskForm(true); }}>
-                <Plus size={18} /> Задача
-              </button>
-            </section>
-          </>
-        )}
 
-        {tab === 'Питание' && (
-          <>
-            <section className="page-heading">
-              <p className="eyebrow">ТВОЙ ДНЕВНИК</p>
-              <h1>Питание</h1>
-              <p className="muted">Следи за рационом и КБЖУ.</p>
-            </section>
-            <section className="calorie-card">
-              <div className="calorie-ring">
-                <div className="ring-inner">
-                  <Flame size={22} />
-                  <strong>{totals.calories}</strong>
-                  <span>ккал</span>
+              <button
+                type="button"
+                className="bento-card"
+                onClick={() => setActiveTab('finance')}
+              >
+                <div className="bento-top">
+                  <span className="bento-icon-wrap blue">
+                    <ArrowUpRight size={17} />
+                  </span>
+                  <ChevronRight size={16} className="text-muted" />
                 </div>
-              </div>
-              <div className="calorie-caption">
-                <span>Съедено сегодня</span>
-                <strong>Твой дневник</strong>
-                <small>Добавляй продукты, чтобы считать рацион.</small>
-              </div>
-            </section>
-            <section className="macro-grid">
-              <div className="macro-card"><Beef size={19} /><strong>{totals.protein.toFixed(1)} г</strong><span>Белки</span></div>
-              <div className="macro-card"><Droplets size={19} /><strong>{totals.fat.toFixed(1)} г</strong><span>Жиры</span></div>
-              <div className="macro-card"><TrendingUp size={19} /><strong>{totals.carbs.toFixed(1)} г</strong><span>Углеводы</span></div>
-            </section>
-            <div className="section-heading">
-              <h2>Рацион</h2>
-              <button className="text-action" onClick={() => setShowFoodForm(true)}><Plus size={17} /> Добавить</button>
+                <div className="bento-label">Расходы за день</div>
+                <div className="bento-value">
+                  {formatMoneyShort(dashboardData.todayExpenses, profile.primaryCurrency)}
+                </div>
+                <div className="bento-sub">
+                  Баланс: {formatMoneyShort(dashboardData.totalCapital, profile.primaryCurrency)}
+                </div>
+              </button>
             </div>
-            {showFoodForm && (
-              <section className="form-card">
-                <div className="form-title"><h3>Новый продукт</h3><button className="close-button" onClick={() => setShowFoodForm(false)}><X size={19}/></button></div>
-                <input placeholder="Название продукта" value={foodName} onChange={e => setFoodName(e.target.value)} />
-                <label>Приём пищи</label>
-                <select value={meal} onChange={e => setMeal(e.target.value)}>
-                  <option>Завтрак</option><option>Обед</option><option>Ужин</option><option>Перекус</option>
-                </select>
-                <label>Вес, граммы</label>
-                <input type="number" placeholder="100" value={foodGrams} onChange={e => setFoodGrams(e.target.value)} />
-                <div className="form-grid">
-                  <input type="number" placeholder="Ккал на 100 г" value={foodCalories} onChange={e => setFoodCalories(e.target.value)} />
-                  <input type="number" placeholder="Белки" value={foodProtein} onChange={e => setFoodProtein(e.target.value)} />
-                  <input type="number" placeholder="Углеводы" value={foodCarbs} onChange={e => setFoodCarbs(e.target.value)} />
-                  <input type="number" placeholder="Жиры" value={foodFat} onChange={e => setFoodFat(e.target.value)} />
+
+            {/* Ближайшие задачи */}
+            <div className="surface-card">
+              <div className="card-row-header">
+                <div>
+                  <h3 className="card-title">Ближайшие задачи</h3>
+                  <p className="card-sub">
+                    Активных: {dashboardData.openTasks.length} · Выполнено сегодня:{' '}
+                    {dashboardData.completedTodayCount}
+                  </p>
                 </div>
-                <p className="form-hint">Пищевая ценность указывается на 100 г продукта.</p>
-                <button className="primary-button" onClick={addFood}>Сохранить продукт</button>
-              </section>
-            )}
-            {['Завтрак', 'Обед', 'Ужин', 'Перекус'].map(mealName => (
-              <section className="meal-card" key={mealName}>
-                <div className="meal-heading"><h3>{mealName}</h3><span>{foods.filter(f => f.meal === mealName).reduce((s, f) => s + f.calories, 0)} ккал</span></div>
-                {foods.filter(f => f.meal === mealName).length === 0 ? (
-                  <button className="empty-meal" onClick={() => { setMeal(mealName); setShowFoodForm(true); }}><Plus size={17}/> Добавить продукт</button>
-                ) : foods.filter(f => f.meal === mealName).map(food => (
-                  <div className="food-row" key={food.id}>
-                    <div><strong>{food.name}</strong><span>{food.grams} г · Б {food.protein.toFixed(1)} · Ж {food.fat.toFixed(1)} · У {food.carbs.toFixed(1)}</span></div>
-                    <strong>{food.calories} ккал</strong>
-                    <button className="remove-button" onClick={() => setFoods(old => old.filter(f => f.id !== food.id))}><X size={15}/></button>
+                <button
+                  type="button"
+                  className="ghost-btn-sm"
+                  onClick={() => setActiveTab('plans')}
+                >
+                  Все планы
+                </button>
+              </div>
+
+              {dashboardData.openTasks.length === 0 ? (
+                <p className="empty-hint">На сегодня открытых задач нет.</p>
+              ) : (
+                <div className="entry-list">
+                  {dashboardData.openTasks.slice(0, 4).map((task) => (
+                    <div key={task.id} className="entry-row">
+                      <button
+                        type="button"
+                        className="check-row-btn"
+                        onClick={() =>
+                          handleSaveTask({
+                            ...task,
+                            completed: true,
+                            completedAt: new Date().toISOString(),
+                          })
+                        }
+                      >
+                        <Circle size={19} className="text-accent" />
+                        <div className="entry-info">
+                          <div className="entry-title">{task.title}</div>
+                          {task.dueDate && (
+                            <div className="entry-meta">
+                              {task.dueDate === today ? 'Сегодня' : task.dueDate}
+                              {task.dueTime ? ` в ${task.dueTime}` : ''}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Семья и список покупок */}
+            <div className="surface-card">
+              <div className="card-row-header">
+                <div>
+                  <h3 className="card-title">Семья и покупки</h3>
+                  <p className="card-sub">События, даты и общий список</p>
+                </div>
+                <button
+                  type="button"
+                  className="ghost-btn-sm"
+                  onClick={() => setActiveTab('family')}
+                >
+                  Открыть
+                </button>
+              </div>
+
+              <div className="entry-list">
+                <button
+                  type="button"
+                  className="dashboard-link-row"
+                  onClick={() => setActiveTab('family')}
+                >
+                  <div className="tx-left">
+                    <ShoppingCart size={18} className="text-accent" />
+                    <span>Список покупок</span>
+                  </div>
+                  <span className="badge-neutral">
+                    {dashboardData.unboughtCount === 0
+                      ? 'Всё куплено'
+                      : `Нужно купить: ${dashboardData.unboughtCount}`}
+                  </span>
+                </button>
+
+                {dashboardData.upcomingFamily.map((item) => (
+                  <div key={item.id} className="entry-row">
+                    <div className="tx-left">
+                      {item.isBday ? (
+                        <Cake size={18} className="text-accent" />
+                      ) : (
+                        <Sparkles size={18} className="text-accent" />
+                      )}
+                      <div className="entry-info">
+                        <div className="entry-title">{item.title}</div>
+                        <div className="entry-meta">{item.subtitle}</div>
+                      </div>
+                    </div>
                   </div>
                 ))}
-              </section>
-            ))}
-          </>
+              </div>
+            </div>
+          </div>
         )}
 
-        {tab === 'Финансы' && (
-          <>
-            <section className="page-heading"><p className="eyebrow">ПОД КОНТРОЛЕМ</p><h1>Финансы</h1><p className="muted">Доходы, расходы и твой баланс.</p></section>
-            <section className="balance-card">
-              <span>Баланс в рублях</span>
-              <strong>{balance.toLocaleString('ru-RU')} ₽</strong>
-              <div className="balance-bottom"><span><TrendingUp size={16}/> Все операции</span><span>{transactions.length}</span></div>
-            </section>
-            <section className="finance-actions">
-              <button onClick={() => { setTransactionType('income'); setShowTransactionForm(true); }}><ArrowDownRight size={19}/> Доход</button>
-              <button onClick={() => { setTransactionType('expense'); setShowTransactionForm(true); }}><ArrowUpRight size={19}/> Расход</button>
-            </section>
-            {showTransactionForm && (
-              <section className="form-card">
-                <div className="form-title"><h3>Новая операция</h3><button className="close-button" onClick={() => setShowTransactionForm(false)}><X size={19}/></button></div>
-                <div className="toggle-row"><button className={transactionType === 'income' ? 'selected' : ''} onClick={() => setTransactionType('income')}>Доход</button><button className={transactionType === 'expense' ? 'selected' : ''} onClick={() => setTransactionType('expense')}>Расход</button></div>
-                <input placeholder="Название операции" value={transactionTitle} onChange={e => setTransactionTitle(e.target.value)} />
-                <input type="number" placeholder="Сумма" value={transactionAmount} onChange={e => setTransactionAmount(e.target.value)} />
-                <select value={currency} onChange={e => setCurrency(e.target.value)}><option>₽</option><option>$</option><option>€</option></select>
-                <button className="primary-button" onClick={addTransaction}>Сохранить операцию</button>
-              </section>
-            )}
-            <div className="section-heading"><h2>История операций</h2></div>
-            <section className="list-card">
-              {transactions.length === 0 ? <p className="empty-state">Пока нет операций. Добавь первый доход или расход.</p> : [...transactions].reverse().map(item => (
-                <div className="transaction-row" key={item.id}>
-                  <div className={`transaction-icon ${item.type}`} >{item.type === 'income' ? <TrendingUp size={19}/> : <ShoppingBag size={19}/>}</div>
-                  <div className="transaction-info"><strong>{item.title}</strong><span>{item.type === 'income' ? 'Доход' : 'Расход'}</span></div>
-                  <strong className={item.type === 'income' ? 'positive' : 'negative'}>{item.type === 'income' ? '+' : '−'}{item.amount.toLocaleString('ru-RU')} {item.currency}</strong>
-                  <button className="remove-button" onClick={() => setTransactions(old => old.filter(t => t.id !== item.id))}><X size={15}/></button>
-                </div>
-              ))}
-            </section>
-          </>
+        {activeTab === 'nutrition' && (
+          <NutritionView
+            profile={profile}
+            selectedDate={selectedDate}
+            onChangeDate={setSelectedDate}
+            entries={foodEntries}
+            customProducts={customProducts}
+            onAddEntry={handleAddFoodEntry}
+            onDeleteEntry={handleDeleteFoodEntry}
+            onSaveCustomProduct={handleSaveCustomProduct}
+            onUpdateGoals={handleUpdateGoals}
+          />
         )}
 
-        {tab === 'Планы' && (
-          <>
-            <section className="page-heading"><p className="eyebrow">ТВОИ ЦЕЛИ</p><h1>Планы</h1><p className="muted">Не забывай о том, что важно.</p></section>
-            <section className="plans-summary">
-              <div><strong>{tasks.filter(t => !t.done).length}</strong><span>Осталось</span></div>
-              <div><strong>{tasks.filter(t => t.done).length}</strong><span>Выполнено</span></div>
-              <div><strong>{tasks.length}</strong><span>Всего задач</span></div>
-            </section>
-            <div className="section-heading"><h2>Мои задачи</h2><button className="text-action" onClick={() => setShowTaskForm(true)}><Plus size={17}/> Добавить</button></div>
-            {showTaskForm && <section className="form-card"><div className="form-title"><h3>Новая задача</h3><button className="close-button" onClick={() => setShowTaskForm(false)}><X size={19}/></button></div><input placeholder="Что нужно сделать?" value={taskTitle} onChange={e => setTaskTitle(e.target.value)}/><button className="primary-button" onClick={addTask}>Добавить задачу</button></section>}
-            <section className="list-card">
-              {tasks.length === 0 ? <p className="empty-state">Здесь пока пусто. Добавь свою первую задачу.</p> : tasks.map(task => (
-                <div className="task-row" key={task.id}>
-                  <button className={`task-check ${task.done ? 'checked' : ''}`} onClick={() => setTasks(old => old.map(t => t.id === task.id ? {...t, done: !t.done} : t))}>{task.done && <Check size={15}/>}</button>
-                  <span className={task.done ? 'task-done' : ''}>{task.title}</span>
-                  <button className="remove-button" onClick={() => setTasks(old => old.filter(t => t.id !== task.id))}><X size={15}/></button>
-                </div>
-              ))}
-            </section>
-            <section className="note-card"><NotebookPen size={21}/><div><strong>Идеи и заметки</strong><span>Скоро здесь появится твой личный блокнот.</span></div><ChevronRight size={18}/></section>
-          </>
+        {activeTab === 'finance' && (
+          <FinanceView
+            profile={profile}
+            categories={categories}
+            rates={rates}
+            transactions={transactions}
+            onAddTransaction={handleAddTransaction}
+            onDeleteTransaction={handleDeleteTransaction}
+            onAddCategory={handleAddCategory}
+            onSaveRate={handleSaveRate}
+          />
         )}
 
-        {tab === 'Семья' && (
-          <>
-            <section className="page-heading"><p className="eyebrow">САМОЕ ДОРОГОЕ</p><h1>Семья</h1><p className="muted">Важные моменты и общие планы.</p></section>
-            <section className="family-banner">
-              <div className="family-art"><Heart size={32}/></div>
-              <h2>Всё важное — вместе</h2>
-              <p>Семейные события, памятные даты и планы в одном месте.</p>
-            </section>
-            <section className="dashboard-grid">
-              <div className="dashboard-card family-card"><div className="tile-icon"><CalendarDays size={21}/></div><span>Календарь</span><strong>События</strong><span className="tile-caption">Семейные даты</span></div>
-              <div className="dashboard-card nutrition-card"><div className="tile-icon"><Heart size={21}/></div><span>Воспоминания</span><strong>Фото</strong><span className="tile-caption">Ваши моменты</span></div>
-              <div className="dashboard-card plans-card"><div className="tile-icon"><ShoppingBag size={21}/></div><span>Покупки</span><strong>Список</strong><span className="tile-caption">Всё необходимое</span></div>
-              <div className="dashboard-card finance-card"><div className="tile-icon"><Users size={21}/></div><span>Семья</span><strong>Рядом</strong><span className="tile-caption">Общие планы</span></div>
-            </section>
-            <section className="note-card"><Heart size={21}/><div><strong>Семейный раздел</strong><span>Следующим этапом добавим сохранение событий, фотографий и списков покупок.</span></div></section>
-          </>
+        {activeTab === 'plans' && (
+          <PlansView
+            tasks={tasks}
+            notes={notes}
+            onSaveTask={handleSaveTask}
+            onDeleteTask={handleDeleteTask}
+            onSaveNote={handleSaveNote}
+            onDeleteNote={handleDeleteNote}
+          />
+        )}
+
+        {activeTab === 'family' && (
+          <FamilyView
+            members={familyMembers}
+            events={familyEvents}
+            memories={familyMemories}
+            shoppingList={shoppingList}
+            onSaveMember={handleSaveMember}
+            onDeleteMember={handleDeleteMember}
+            onSaveEvent={handleSaveEvent}
+            onDeleteEvent={handleDeleteEvent}
+            onSaveMemory={handleSaveMemory}
+            onDeleteMemory={handleDeleteMemory}
+            onSaveShoppingItem={handleSaveShoppingItem}
+            onDeleteShoppingItem={handleDeleteShoppingItem}
+          />
         )}
       </main>
 
+      {/* Нижняя навигация для одной руки */}
       <nav className="bottom-nav">
-        {tabs.map(({ name, icon: Icon }) => (
-          <button key={name} className={tab === name ? 'nav-item active' : 'nav-item'} onClick={() => setTab(name)}>
-            <Icon size={21} strokeWidth={tab === name ? 2.5 : 1.8}/>
-            <span>{name}</span>
+        {NAV_ITEMS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`nav-item ${activeTab === item.id ? 'active' : ''}`}
+            onClick={() => setActiveTab(item.id)}
+          >
+            {item.icon}
+            <span>{item.label}</span>
           </button>
         ))}
       </nav>
+
+      {/* Модалка настроек профиля и резервного копирования */}
+      {settingsOpen && (
+        <div className="modal-backdrop">
+          <div className="modal-sheet">
+            <div className="modal-header">
+              <h3>Настройки и данные</h3>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setSettingsOpen(false)}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProfileSettings} className="portion-editor">
+              <div>
+                <label className="field-label">Ваше имя</label>
+                <input
+                  type="text"
+                  value={profileNameInput}
+                  onChange={(e) => setProfileNameInput(e.target.value)}
+                  className="text-input"
+                />
+              </div>
+
+              <div>
+                <label className="field-label">Основная валюта сводки</label>
+                <select
+                  value={primaryCurrInput}
+                  onChange={(e) => setPrimaryCurrInput(e.target.value)}
+                  className="text-input"
+                >
+                  <option value="RUB">RUB (₽)</option>
+                  <option value="USD">USD ($)</option>
+                  <option value="EUR">EUR (€)</option>
+                  <option value="KZT">KZT (₸)</option>
+                  <option value="BYN">BYN (Br)</option>
+                  <option value="AED">AED</option>
+                </select>
+              </div>
+
+              <button type="submit" className="primary-btn-full">
+                Сохранить профиль
+              </button>
+            </form>
+
+            <div className="backup-section">
+              <div className="block-label">Резервная копия на iPhone</div>
+              <p className="card-sub" style={{ marginBottom: 10 }}>
+                Все данные и фото хранятся локально в телефоне. Сохраняйте копию в «Файлы» или iCloud.
+              </p>
+
+              <div className="grid-2-inputs">
+                <button
+                  type="button"
+                  className="outline-chip-btn"
+                  style={{ justifyContent: 'center', padding: '11px' }}
+                  onClick={handleExportBackup}
+                >
+                  <Download size={16} />
+                  <span>Скачать копию</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="outline-chip-btn"
+                  style={{ justifyContent: 'center', padding: '11px' }}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Upload size={16} />
+                  <span>Восстановить</span>
+                </button>
+              </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleImportBackup}
+                style={{ display: 'none' }}
+              />
+
+              {backupStatus && (
+                <p className="info-banner" style={{ marginTop: 10 }}>
+                  <CheckCircle2 size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                  {backupStatus}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 export default App;
-
