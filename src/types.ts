@@ -1,12 +1,12 @@
 export type TabId = 'home' | 'nutrition' | 'finance' | 'plans' | 'family';
 
 export type CookingMethod =
-  | 'raw'       // Сырой
-  | 'boiled'    // Варёный
-  | 'fried'     // Жареный
-  | 'baked'     // Запечённый
-  | 'stewed'    // Тушёный
-  | 'grilled';  // На гриле
+  | 'raw'
+  | 'boiled'
+  | 'fried'
+  | 'baked'
+  | 'stewed'
+  | 'grilled';
 
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 
@@ -26,7 +26,6 @@ export interface FoodProduct {
   brand?: string;
   barcode?: string;
   cookingMethod: CookingMethod;
-  /** true — точные данные из базы/упаковки; false — пользовательские значения */
   isVerifiedNutrition: boolean;
   caloriesPer100g: number;
   proteinPer100g: number;
@@ -38,7 +37,7 @@ export interface FoodProduct {
 
 export interface FoodEntry {
   id: string;
-  date: string; // YYYY-MM-DD
+  date: string;
   mealType: MealType;
   productId: string;
   productName: string;
@@ -64,9 +63,9 @@ export interface FinanceCategory {
 }
 
 export interface CurrencyRate {
-  code: string; // 'RUB', 'USD', 'EUR', etc.
-  rateToPrimary: number; // Сколько единиц основной валюты за 1 единицу этой валюты
-  updatedAt: string; // YYYY-MM-DD
+  code: string;
+  rateToPrimary: number;
+  updatedAt: string;
 }
 
 export interface FinanceTransaction {
@@ -77,8 +76,18 @@ export interface FinanceTransaction {
   rateToPrimary: number;
   rateDate: string;
   categoryId: string;
-  date: string; // YYYY-MM-DD
+  date: string;
   comment: string;
+  createdAt: string;
+}
+
+export interface SavingsGoal {
+  id: string;
+  title: string;
+  targetAmount: number;
+  currentAmount: number;
+  currency: string;
+  color: string;
   createdAt: string;
 }
 
@@ -87,8 +96,8 @@ export type TaskPriority = 'low' | 'medium' | 'high';
 export interface TaskItem {
   id: string;
   title: string;
-  dueDate?: string; // YYYY-MM-DD
-  dueTime?: string; // HH:MM
+  dueDate?: string;
+  dueTime?: string;
   priority: TaskPriority;
   completed: boolean;
   completedAt?: string;
@@ -108,14 +117,14 @@ export interface FamilyMember {
   id: string;
   name: string;
   role: string;
-  birthDate?: string; // YYYY-MM-DD
+  birthDate?: string;
   notes?: string;
 }
 
 export interface FamilyEvent {
   id: string;
   title: string;
-  date: string; // YYYY-MM-DD
+  date: string;
   time?: string;
   memberId?: string;
   isRecurringYearly?: boolean;
@@ -126,8 +135,8 @@ export interface FamilyMemory {
   id: string;
   title: string;
   caption: string;
-  date: string; // YYYY-MM-DD
-  photoDataUrl?: string; // Base64 или сжатое фото для хранения в IndexedDB
+  date: string;
+  photoDataUrl?: string;
   createdAt: string;
 }
 
@@ -148,6 +157,7 @@ export interface AppBackupPayload {
   categories: FinanceCategory[];
   rates: CurrencyRate[];
   transactions: FinanceTransaction[];
+  savingsGoals: SavingsGoal[];
   tasks: TaskItem[];
   notes: NoteItem[];
   familyMembers: FamilyMember[];
