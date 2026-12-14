@@ -70,7 +70,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [period, setPeriod] = useState<'7d' | '30d' | 'all'>('30d');
   const [filterCategory, setFilterCategory] = useState<string>('all');
 
-  // Модалка новой операции
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [txType, setTxType] = useState<TransactionType>('expense');
   const [txAmount, setTxAmount] = useState('');
@@ -79,25 +78,21 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [txDate, setTxDate] = useState(getTodayISO());
   const [txComment, setTxComment] = useState('');
 
-  // Модалка новой категории
   const [catModalOpen, setCatModalOpen] = useState(false);
   const [newCatName, setNewCatName] = useState('');
   const [newCatType, setNewCatType] = useState<TransactionType>('expense');
   const [newCatColor, setNewCatColor] = useState('#10b981');
 
-  // Модалка курсов валют
   const [ratesModalOpen, setRatesModalOpen] = useState(false);
   const [editCurrencyCode, setEditCurrencyCode] = useState('USD');
   const [editCurrencyRate, setEditCurrencyRate] = useState('92');
 
-  // Модалка создания копилки
   const [goalModalOpen, setGoalModalOpen] = useState(false);
   const [goalTitle, setGoalTitle] = useState('');
   const [goalTarget, setGoalTarget] = useState('');
   const [goalInitial, setGoalInitial] = useState('');
   const [goalCurrency, setGoalCurrency] = useState(primaryCurrency);
 
-  // Модалка пополнения / снятия копилки
   const [adjustGoal, setAdjustGoal] = useState<SavingsGoal | null>(null);
   const [adjustMode, setAdjustMode] = useState<'deposit' | 'withdraw'>('deposit');
   const [adjustAmount, setAdjustAmount] = useState('');
@@ -116,7 +111,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     return found || { code, rateToPrimary: 1, updatedAt: getTodayISO() };
   };
 
-  // Остатки по каждой валюте отдельно
   const currencyBalances = useMemo(() => {
     const map: Record<string, number> = {};
     for (const tx of transactions) {
@@ -126,7 +120,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     return map;
   }, [transactions]);
 
-  // Общий капитал в основной валюте (с конвертацией по курсу)
   const totalBalanceInPrimary = useMemo(() => {
     let sum = 0;
     for (const [code, bal] of Object.entries(currencyBalances)) {
@@ -136,7 +129,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     return Math.round(sum * 100) / 100;
   }, [currencyBalances, rates, primaryCurrency]);
 
-  // Фильтрация операций по периоду и категории
   const filteredTransactions = useMemo(() => {
     const now = new Date();
     const cutoff = new Date();
@@ -168,7 +160,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     };
   }, [filteredTransactions]);
 
-  // Аналитика расходов по категориям
   const expenseByCategory = useMemo(() => {
     const totals: Record<string, number> = {};
     let totalExp = 0;
@@ -193,7 +184,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       .sort((a, b) => b.amount - a.amount);
   }, [filteredTransactions, categories]);
 
-  // Итого в накоплениях (в основной валюте)
   const totalSavingsInPrimary = useMemo(() => {
     return Math.round(
       savingsGoals.reduce((acc, g) => {
@@ -278,7 +268,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       targetAmount: target,
       currentAmount: current,
       currency: goalCurrency,
-      updatedAt: getTodayISO(),
       createdAt: new Date().toISOString(),
     });
 
@@ -302,15 +291,12 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     await onSaveSavingsGoal({
       ...adjustGoal,
       currentAmount: Math.round(nextAmount * 100) / 100,
-      updatedAt: getTodayISO(),
     });
     setAdjustGoal(null);
     setAdjustAmount('');
   };
-
   return (
     <div className="section-stack">
-      {/* Переключатель: Операции / Накопления */}
       <div className="segmented-control">
         <button
           type="button"
@@ -332,7 +318,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
       {subTab === 'overview' && (
         <>
-          {/* Главная карточка баланса */}
           <div className="hero-card">
             <div className="hero-card-top">
               <div>
@@ -349,7 +334,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               </button>
             </div>
 
-            {/* Кошельки по валютам */}
             {Object.keys(currencyBalances).length > 0 && (
               <div className="currency-pills-row">
                 {Object.entries(currencyBalances).map(([code, bal]) => {
@@ -388,7 +372,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
           </div>
 
-          {/* Фильтр периода и статистика */}
           <div className="surface-card">
             <div className="card-header-row">
               <h3 className="card-title">Статистика за период</h3>
@@ -453,7 +436,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             )}
           </div>
 
-          {/* История операций */}
           <div className="surface-card">
             <div className="card-header-row">
               <h3 className="card-title">История операций</h3>
@@ -533,99 +515,49 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           </div>
         </>
       )}
-
-      {subTab === 'savings' && (
+        {subTab === 'savings' && (
         <>
           <div className="hero-card">
             <div className="hero-card-top">
               <div>
                 <span className="eyebrow">Отдельный резерв · Накопления</span>
-                <h2 className="hero-number">
-                  {formatAmount(totalSavingsInPrimary, primaryCurrency)}
-                </h2>
+                <h2 className="hero-number">{formatAmount(totalSavingsInPrimary, primaryCurrency)}</h2>
               </div>
-              <button
-                type="button"
-                className="add-circle-btn"
-                onClick={() => {
-                  setGoalCurrency(primaryCurrency);
-                  setGoalModalOpen(true);
-                }}
-                aria-label="Новая копилка"
-              >
+              <button type="button" className="add-circle-btn" onClick={() => { setGoalCurrency(primaryCurrency); setGoalModalOpen(true); }} aria-label="Новая копилка">
                 <Plus size={19} />
               </button>
             </div>
-            <p className="card-subtitle">
-              Копилки учитываются отдельно и не списываются с рабочего баланса.
-            </p>
+            <p className="card-subtitle">Копилки учитываются отдельно и не списываются с рабочего баланса.</p>
           </div>
 
           {savingsGoals.length === 0 ? (
             <div className="surface-card">
-              <p className="empty-text">
-                Создайте первую цель накопления (подушка безопасности, отпуск, крупная покупка).
-              </p>
-              <button
-                type="button"
-                className="primary-btn-full"
-                onClick={() => setGoalModalOpen(true)}
-              >
-                Создать цель накопления
-              </button>
+              <p className="empty-text">Создайте первую цель накопления (подушка безопасности, отпуск, покупка).</p>
+              <button type="button" className="primary-btn-full" onClick={() => setGoalModalOpen(true)}>Создать цель накопления</button>
             </div>
           ) : (
             savingsGoals.map((goal) => {
-              const pct = Math.min(
-                100,
-                Math.round((goal.currentAmount / Math.max(1, goal.targetAmount)) * 100)
-              );
+              const pct = Math.min(100, Math.round((goal.currentAmount / Math.max(1, goal.targetAmount)) * 100));
               return (
                 <div key={goal.id} className="surface-card">
                   <div className="card-header-row">
                     <div>
                       <h3 className="card-title">{goal.title}</h3>
-                      <p className="card-subtitle">
-                        {formatAmount(goal.currentAmount, goal.currency)} из{' '}
-                        {formatAmount(goal.targetAmount, goal.currency)} ({pct}%)
-                      </p>
+                      <p className="card-subtitle">{formatAmount(goal.currentAmount, goal.currency)} из {formatAmount(goal.targetAmount, goal.currency)} ({pct}%)</p>
                     </div>
-                    <button
-                      type="button"
-                      className="delete-icon-btn"
-                      onClick={() => onDeleteSavingsGoal(goal.id)}
-                      aria-label="Удалить цель"
-                    >
+                    <button type="button" className="delete-icon-btn" onClick={() => onDeleteSavingsGoal(goal.id)} aria-label="Удалить цель">
                       <Trash2 size={16} />
                     </button>
                   </div>
-
                   <div className="progress-track-lg">
                     <div className="progress-fill-accent" style={{ width: `${pct}%` }} />
                   </div>
-
                   <div className="finance-action-row">
-                    <button
-                      type="button"
-                      className="btn-income"
-                      onClick={() => {
-                        setAdjustGoal(goal);
-                        setAdjustMode('deposit');
-                        setAdjustAmount('');
-                      }}
-                    >
+                    <button type="button" className="btn-income" onClick={() => { setAdjustGoal(goal); setAdjustMode('deposit'); setAdjustAmount(''); }}>
                       <TrendingUp size={16} />
                       <span>Пополнить</span>
                     </button>
-                    <button
-                      type="button"
-                      className="ghost-btn-sm"
-                      onClick={() => {
-                        setAdjustGoal(goal);
-                        setAdjustMode('withdraw');
-                        setAdjustAmount('');
-                      }}
-                    >
+                    <button type="button" className="ghost-btn-sm" onClick={() => { setAdjustGoal(goal); setAdjustMode('withdraw'); setAdjustAmount(''); }}>
                       <TrendingDown size={16} />
                       <span>Снять</span>
                     </button>
@@ -637,297 +569,129 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         </>
       )}
 
-      {/* Модалка добавления операции */}
       {txModalOpen && (
         <div className="modal-backdrop">
           <div className="modal-sheet">
             <div className="modal-header">
               <h3>{txType === 'income' ? 'Новый доход' : 'Новый расход'}</h3>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setTxModalOpen(false)}
-              >
-                <X size={20} />
-              </button>
+              <button type="button" className="icon-btn" onClick={() => setTxModalOpen(false)}><X size={20} /></button>
             </div>
-
             <form onSubmit={handleSaveTx} className="portion-editor">
               <div className="grid-2-inputs">
                 <div>
                   <label className="field-label">Сумма *</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    inputMode="decimal"
-                    required
-                    placeholder="0.00"
-                    value={txAmount}
-                    onChange={(e) => setTxAmount(e.target.value)}
-                    className="text-input"
-                  />
+                  <input type="number" step="0.01" inputMode="decimal" required placeholder="0.00" value={txAmount} onChange={(e) => setTxAmount(e.target.value)} className="text-input" />
                 </div>
                 <div>
                   <label className="field-label">Валюта</label>
-                  <select
-                    value={txCurrency}
-                    onChange={(e) => setTxCurrency(e.target.value)}
-                    className="text-input"
-                  >
-                    {availableCurrencies.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
+                  <select value={txCurrency} onChange={(e) => setTxCurrency(e.target.value)} className="text-input">
+                    {availableCurrencies.map((c) => (<option key={c} value={c}>{c}</option>))}
                   </select>
                 </div>
               </div>
-
               <label className="field-label">Категория</label>
-              <select
-                value={txCategoryId}
-                onChange={(e) => setTxCategoryId(e.target.value)}
-                className="text-input"
-              >
-                {categories
-                  .filter((c) => c.type === txType)
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
+              <select value={txCategoryId} onChange={(e) => setTxCategoryId(e.target.value)} className="text-input">
+                {categories.filter((c) => c.type === txType).map((c) => (<option key={c.id} value={c.id}>{c.name}</option>))}
               </select>
-
               <label className="field-label">Дата</label>
-              <input
-                type="date"
-                required
-                value={txDate}
-                onChange={(e) => setTxDate(e.target.value)}
-                className="text-input"
-              />
-
+              <input type="date" required value={txDate} onChange={(e) => setTxDate(e.target.value)} className="text-input" />
               <label className="field-label">Комментарий</label>
-              <input
-                type="text"
-                placeholder="Например: продукты в Пятёрочке"
-                value={txComment}
-                onChange={(e) => setTxComment(e.target.value)}
-                className="text-input"
-              />
-
-              <button type="submit" className="primary-btn-full">
-                Сохранить операцию
-              </button>
+              <input type="text" placeholder="Например: продукты в Пятёрочке" value={txComment} onChange={(e) => setTxComment(e.target.value)} className="text-input" />
+              <button type="submit" className="primary-btn-full">Сохранить операцию</button>
             </form>
           </div>
         </div>
       )}
 
-      {/* Модалка новой категории */}
       {catModalOpen && (
         <div className="modal-backdrop">
           <div className="modal-sheet">
             <div className="modal-header">
               <h3>Новая категория</h3>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setCatModalOpen(false)}
-              >
-                <X size={20} />
-              </button>
+              <button type="button" className="icon-btn" onClick={() => setCatModalOpen(false)}><X size={20} /></button>
             </div>
             <form onSubmit={handleCreateCategory} className="portion-editor">
-              <input
-                type="text"
-                required
-                placeholder="Название категории"
-                value={newCatName}
-                onChange={(e) => setNewCatName(e.target.value)}
-                className="text-input"
-              />
-              <select
-                value={newCatType}
-                onChange={(e) => setNewCatType(e.target.value as TransactionType)}
-                className="text-input"
-              >
+              <input type="text" required placeholder="Название категории" value={newCatName} onChange={(e) => setNewCatName(e.target.value)} className="text-input" />
+              <select value={newCatType} onChange={(e) => setNewCatType(e.target.value as TransactionType)} className="text-input">
                 <option value="expense">Расход</option>
                 <option value="income">Доход</option>
               </select>
               <div className="color-row">
                 {['#10b981', '#3b82f6', '#f59e0b', '#ec4899', '#8b5cf6', '#ef4444'].map((clr) => (
-                  <button
-                    key={clr}
-                    type="button"
-                    className={`color-dot ${newCatColor === clr ? 'active' : ''}`}
-                    style={{ backgroundColor: clr }}
-                    onClick={() => setNewCatColor(clr)}
-                  />
+                  <button key={clr} type="button" className={`color-dot ${newCatColor === clr ? 'active' : ''}`} style={{ backgroundColor: clr }} onClick={() => setNewCatColor(clr)} />
                 ))}
               </div>
-              <button type="submit" className="primary-btn-full">
-                Добавить категорию
-              </button>
+              <button type="submit" className="primary-btn-full">Добавить категорию</button>
             </form>
           </div>
         </div>
       )}
 
-      {/* Модалка курсов валют */}
       {ratesModalOpen && (
         <div className="modal-backdrop">
           <div className="modal-sheet">
             <div className="modal-header">
               <h3>Курсы к {primaryCurrency}</h3>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setRatesModalOpen(false)}
-              >
-                <X size={20} />
-              </button>
+              <button type="button" className="icon-btn" onClick={() => setRatesModalOpen(false)}><X size={20} /></button>
             </div>
             <form onSubmit={handleSaveRate} className="portion-editor">
               <div className="grid-2-inputs">
                 <div>
                   <label className="field-label">Валюта (код)</label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={5}
-                    placeholder="USD"
-                    value={editCurrencyCode}
-                    onChange={(e) => setEditCurrencyCode(e.target.value.toUpperCase())}
-                    className="text-input"
-                  />
+                  <input type="text" required maxLength={5} placeholder="USD" value={editCurrencyCode} onChange={(e) => setEditCurrencyCode(e.target.value.toUpperCase())} className="text-input" />
                 </div>
                 <div>
                   <label className="field-label">Курс в {primaryCurrency}</label>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    inputMode="decimal"
-                    required
-                    value={editCurrencyRate}
-                    onChange={(e) => setEditCurrencyRate(e.target.value)}
-                    className="text-input"
-                  />
+                  <input type="number" step="0.0001" inputMode="decimal" required value={editCurrencyRate} onChange={(e) => setEditCurrencyRate(e.target.value)} className="text-input" />
                 </div>
               </div>
-              <button type="submit" className="primary-btn-full">
-                Обновить курс на сегодня
-              </button>
+              <button type="submit" className="primary-btn-full">Обновить курс на сегодня</button>
             </form>
           </div>
         </div>
       )}
 
-      {/* Модалка создания цели накопления */}
       {goalModalOpen && (
         <div className="modal-backdrop">
           <div className="modal-sheet">
             <div className="modal-header">
               <h3>Новая цель накопления</h3>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setGoalModalOpen(false)}
-              >
-                <X size={20} />
-              </button>
+              <button type="button" className="icon-btn" onClick={() => setGoalModalOpen(false)}><X size={20} /></button>
             </div>
             <form onSubmit={handleCreateGoal} className="portion-editor">
-              <input
-                type="text"
-                required
-                placeholder="Название (например: Отпуск или Резерв)"
-                value={goalTitle}
-                onChange={(e) => setGoalTitle(e.target.value)}
-                className="text-input"
-              />
+              <input type="text" required placeholder="Название (например: Отпуск или Резерв)" value={goalTitle} onChange={(e) => setGoalTitle(e.target.value)} className="text-input" />
               <div className="grid-2-inputs">
                 <div>
                   <label className="field-label">Целевая сумма *</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    inputMode="decimal"
-                    required
-                    value={goalTarget}
-                    onChange={(e) => setGoalTarget(e.target.value)}
-                    className="text-input"
-                  />
+                  <input type="number" step="0.01" inputMode="decimal" required value={goalTarget} onChange={(e) => setGoalTarget(e.target.value)} className="text-input" />
                 </div>
                 <div>
                   <label className="field-label">Валюта</label>
-                  <select
-                    value={goalCurrency}
-                    onChange={(e) => setGoalCurrency(e.target.value)}
-                    className="text-input"
-                  >
-                    {availableCurrencies.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
+                  <select value={goalCurrency} onChange={(e) => setGoalCurrency(e.target.value)} className="text-input">
+                    {availableCurrencies.map((c) => (<option key={c} value={c}>{c}</option>))}
                   </select>
                 </div>
               </div>
               <label className="field-label">Уже отложено (необязательно)</label>
-              <input
-                type="number"
-                step="0.01"
-                inputMode="decimal"
-                placeholder="0"
-                value={goalInitial}
-                onChange={(e) => setGoalInitial(e.target.value)}
-                className="text-input"
-              />
-              <button type="submit" className="primary-btn-full">
-                Создать копилку
-              </button>
+              <input type="number" step="0.01" inputMode="decimal" placeholder="0" value={goalInitial} onChange={(e) => setGoalInitial(e.target.value)} className="text-input" />
+              <button type="submit" className="primary-btn-full">Создать копилку</button>
             </form>
           </div>
         </div>
       )}
 
-      {/* Модалка пополнения / снятия копилки */}
       {adjustGoal && (
         <div className="modal-backdrop">
           <div className="modal-sheet">
             <div className="modal-header">
-              <h3>
-                {adjustMode === 'deposit' ? 'Пополнить' : 'Снять'}: {adjustGoal.title}
-              </h3>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setAdjustGoal(null)}
-              >
-                <X size={20} />
-              </button>
+              <h3>{adjustMode === 'deposit' ? 'Пополнить' : 'Снять'}: {adjustGoal.title}</h3>
+              <button type="button" className="icon-btn" onClick={() => setAdjustGoal(null)}><X size={20} /></button>
             </div>
             <form onSubmit={handleAdjustGoalSubmit} className="portion-editor">
               <label className="field-label">Сумма ({adjustGoal.currency})</label>
-              <input
-                type="number"
-                step="0.01"
-                inputMode="decimal"
-                required
-                autoFocus
-                placeholder="0.00"
-                value={adjustAmount}
-                onChange={(e) => setAdjustAmount(e.target.value)}
-                className="text-input"
-              />
-              <button type="submit" className="primary-btn-full">
-                {adjustMode === 'deposit' ? 'Зачислить в копилку' : 'Снять из копилки'}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-    </div>
-  );
+              <input type="number" step="0.01" inputMode="decimal" required autoFocus placeholder="0.00" value={adjustAmount} onChange={(e) => setAdjustAmount(e.target.value)} className="text-input" />
+adjustMode === 'deposit' ? 'Зачислить в копилку' : 'Снять из копилки'}
+)}
+
+);
 };
